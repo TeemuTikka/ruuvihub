@@ -210,7 +210,11 @@ dummy sensors and 24 hours of seeded history in a disposable database,
 or **RuuviHub: Real sensors + Browser** to run the real scanner with your
 regular settings. Both open `http://localhost:8080` with plain HTTP.
 The pre-launch task uses `python` to create `.venv` if needed and install
-runtime dependencies; both launches use that environment.
+runtime dependencies; both launches use that environment. The task checks
+that the environment runs Python 3.11+ and has pip. An unusable environment
+is preserved in an ignored `.venv.broken-*` folder and rebuilt using an
+installed Python 3.11+ (including one found through `py -3`). You can delete
+the backup folder after a successful launch.
 For test discovery, select `.venv` as described in
 [README-dev.md](README-dev.md#vs-code). The real-sensor launch sets
 `RUUVIHUB_DISABLE_HTTPS=true` to avoid certificate warnings. Running

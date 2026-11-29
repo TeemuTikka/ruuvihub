@@ -120,8 +120,15 @@ launch configurations:
    dependencies** task creates `.venv` if needed and installs runtime
    dependencies there. Both launches explicitly use that environment,
    even if VS Code previously selected another interpreter. The task
-   requires `python3` on macOS/Linux or `python` on Windows;
-   it is also available through **Terminal → Run Task**.
+   requires `python3` on macOS/Linux or `python` on Windows to start the
+   setup script, and an installed Python 3.11+ for the app. It checks that
+   `.venv` actually runs and has pip. If the environment is broken (for
+   example, after a Homebrew Python upgrade), it preserves it in an ignored
+   `.venv.broken-*` folder and creates a fresh environment using a working
+   Python 3.11+. On Windows it also checks the `py -3` launcher; on macOS it
+   checks the standard Homebrew paths even when they are missing from PATH.
+   Old `.venv.broken-*` folders can be deleted after a successful launch. The task
+   is also available through **Terminal → Run Task**.
 5. Open the Testing view to discover and run pytest tests. The workspace
    settings exclude `tests/test_connection.py`, which requires real BLE
    hardware. Install `tests/requirements.txt` first if pytest reports a
