@@ -27,6 +27,8 @@ def _mount_points() -> set[Path]:
 
 
 def _remove_local_tree(path: Path, protected: set[Path], *, remove_root: bool = True) -> bool:
+    if PureWindowsPath(str(path)).drive.startswith("\\\\"):
+        return False  # UNC shares are never local uninstall targets.
     if path in protected or os.path.ismount(path) or getattr(path, "is_junction", lambda: False)():
         return False
     if path.is_symlink():
@@ -52,6 +54,8 @@ def _remove_local_tree(path: Path, protected: set[Path], *, remove_root: bool = 
 
 def _protected_file(path: Path, directory: Path, mounts: set[Path], shares: set[Path]) -> bool:
     """Apply the same boundaries to individually configured files and sidecars."""
+    if PureWindowsPath(str(path)).drive.startswith("\\\\"):
+        return True
     path = Path(os.path.abspath(path))
     if any(path.is_relative_to(root) for root in shares):
         return True
@@ -100,6 +104,11 @@ def purge_data(directory: Path, *, remove_directory: bool = True, additional_dir
         protected.update(share_roots)
     for extra in additional_directories:
         _validate_directory(extra)
+    # A configured archive can contain the installation's data directory,
+    # not just be a child of it. Preserve those known cleanup roots as well.
+    for root in (directory, *additional_directories):
+        if any(root.is_relative_to(share) for share in share_roots):
+            protected.add(root)
     files = []
     for field in ("db_path", "log_path", "tls_cert_path", "tls_key_path"):
         value = settings.get(field)

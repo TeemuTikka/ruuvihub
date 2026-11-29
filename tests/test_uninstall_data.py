@@ -115,6 +115,35 @@ def test_purge_protects_configured_archive_files_from_explicit_file_cleanup(tmp_
     assert not data.exists()
 
 
+def test_purge_preserves_data_and_backups_beneath_configured_archive(tmp_path):
+    archive = tmp_path / "archive"
+    data = archive / "collector/data"
+    backups = archive / "collector/backups"
+    data.mkdir(parents=True)
+    backups.mkdir()
+    settings = data / "settings.local.json"
+    settings.write_text(json.dumps({"network_share_path": str(archive), "db_path": str(data / "readings.db")}))
+    database = data / "readings.db"
+    database.write_text("preserve")
+    backup = backups / "backup.db"
+    backup.write_text("preserve backup")
+    purge_data(data, additional_directories=(backups,))
+    assert settings.exists()
+    assert database.read_text() == "preserve"
+    assert backup.read_text() == "preserve backup"
+
+
+def test_unc_files_and_trees_are_protected_without_accessing_the_share(tmp_path, monkeypatch):
+    remote = Path(r"\\server\share\collector\readings.db")
+    def no_access(*args, **kwargs):
+        pytest.fail("cleanup accessed a UNC share")
+    monkeypatch.setattr(Path, "lstat", no_access)
+    monkeypatch.setattr(Path, "unlink", no_access)
+    monkeypatch.setattr(uninstall_data.os.path, "ismount", no_access)
+    assert uninstall_data._protected_file(remote, tmp_path, set(), set())
+    assert not uninstall_data._remove_local_tree(remote, set())
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows junction behavior")
 def test_purge_does_not_traverse_windows_junction(tmp_path):
     data, other = tmp_path / "data", tmp_path / "other"

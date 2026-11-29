@@ -131,7 +131,9 @@ specifically configured database/log/TLS files as the service user. The old
 legacy release copies outside the managed layout are left in place.
 Uploaded Azure/network archives are kept in both modes.
 Upload folders nested within local data are preserved together with their
-parent directories. Cleanup skips mounts (including bind mounts) and never
+parent directories. Data/backup directories contained by an upload folder are
+also preserved in full, and UNC files are never removed. Cleanup skips mounts
+(including bind mounts) and never
 recursively removes `shared/` as root, so retained archive paths may leave
 part of the installation directory in place after a full uninstall.
 

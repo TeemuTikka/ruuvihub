@@ -183,6 +183,8 @@ this helper as the service user. Windows bundles it with the installer;
 the Inno uninstaller offers preservation or explicit permanent removal.
 Cleanup preserves the configured upload folder even when nested in local
 data, and skips mount points, Linux bind mounts and Windows junctions.
+Known data/backup roots inside the upload folder are also preserved; explicit
+UNC file/tree targets are excluded before filesystem access.
 Ancestors needed to retain those folders remain on disk. The privileged
 Pi step only removes empty data directories after the service-user cleanup;
 it never recursively deletes `shared/`.
