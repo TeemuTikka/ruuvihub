@@ -110,7 +110,19 @@
       <div class="field field-full" data-upload-destination="network_share" {% if settings.cloud_upload_destination != 'network_share' %}hidden{% endif %}>
         <label for="network_share_path">Folder path</label>
         <input id="network_share_path" name="network_share_path" type="text" value="{{ settings.network_share_path }}" placeholder="\\server\share\ruuvihub or /mnt/ruuvihub">
-        <p class="hint">Use an existing folder accessible to the app account. On Pi, mount the share first. Each upload writes a separate JSON batch.</p>
+        <p class="hint">Use a local/mounted folder, or a UNC path with SMB credentials below. With credentials, Windows and Pi connect directly without mounting the share. The folder must already exist.</p>
+      </div>
+
+      <div class="field" data-upload-destination="network_share" {% if settings.cloud_upload_destination != 'network_share' %}hidden{% endif %}>
+        <label for="network_share_username">SMB username (optional)</label>
+        <input id="network_share_username" name="network_share_username" type="text" value="{{ settings.network_share_username }}" autocomplete="off" placeholder="username or DOMAIN\username">
+        <p class="hint">For a Windows, Samba or NAS share. Leave empty to use the app account's existing folder access.</p>
+      </div>
+
+      <div class="field" data-upload-destination="network_share" {% if settings.cloud_upload_destination != 'network_share' %}hidden{% endif %}>
+        <label for="network_share_password">SMB password</label>
+        <input id="network_share_password" name="network_share_password" type="password" value="" autocomplete="new-password">
+        <p class="hint">{% if settings.network_share_password %}A password is saved; leave blank to keep it.{% else %}Required when using an SMB username.{% endif %} Direct connections require SMB3 encryption.</p>
       </div>
 
       <div class="field field-full checkbox-row" data-external-sync {% if settings.cloud_upload_destination == 'http' %}hidden{% endif %}>

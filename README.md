@@ -166,12 +166,25 @@ Choose **Upload destination** under **Settings → System settings → Cloud Upl
   user-delegation access also depends on the creator's Azure data permissions.
 - **Local / network folder** writes separate JSON batch files into an existing
   folder. On Windows, use an absolute UNC path such as
-  `\\server\share\ruuvihub`; on Pi, mount the SMB/NFS share first and use its
-  absolute path, for example `/mnt/ruuvihub`. The account running RuuviHub
-  needs write access (and read/list access for sync). Shares may be hosted
-  by Windows, Pi, or a NAS. Mounting and credentials are managed by the OS;
-  RuuviHub does not create or mount shares. Avoid mapped Windows drive
-  letters that may be unavailable to the scheduled task.
+  `\\server\share\ruuvihub`. Enter an optional **SMB username and password**
+  to connect directly from Windows or Pi, without mounting the share.
+  Domain accounts can use `DOMAIN\username` or `username@domain`.
+  Direct authenticated connections require SMB3 encryption and an existing
+  folder. The supplied account needs write access and read/list access for
+  sync. Shares may be hosted by Windows, Pi/Samba, or a NAS.
+  Without an SMB username, access uses the app account's existing OS permissions:
+  on Pi mount the SMB/NFS share first and use its absolute path, for example
+  `/mnt/ruuvihub`. NFS credentials remain managed by the OS. Avoid mapped
+  Windows drive letters that may be unavailable to the scheduled task.
+
+The SMB password input is masked and never filled with the stored password.
+Leave it blank to keep the saved password. **Test connection** uses the entered
+username/password without saving them; it checks write access and, for sync,
+read/list access. Tests and transfers use separate credential-scoped sessions.
+Passwords are stored with other credentials in private `settings.local.json`;
+protect access to that file and its backups. To return to OS-managed access,
+clear the SMB username and select a local/mounted folder; saving clears the
+stored SMB password too. Changing credentials applies on the next transfer.
 
 Both installations can use the same Azure container or network folder. Keep
 each installation's `db_path` on its own local disk; do not share a live
@@ -181,6 +194,7 @@ after writing completes. If the folder is unavailable, readings remain in
 the local pending queue; the app does not create a replacement folder.
 On Pi, ensure the mount is available before service startup: an unmounted
 but still-existing mountpoint cannot be distinguished from a local folder.
+Direct SMB connections with a username/password do not use a mountpoint.
 
 Enable **Two-way sync: also download missing readings** to import retained
 readings from the selected Azure container or folder on each upload cycle.
@@ -209,7 +223,8 @@ to retain them indefinitely. Sync accepts batches up to 10,000 readings
 and 16 MiB. Failed or invalid batches are logged and retried independently.
 
 The live settings fields are `cloud_upload_destination` (`http`, `azure_blob`,
-or `network_share`), `network_share_path`, and `external_sync_enabled`
+or `network_share`), `network_share_path`, `network_share_username`,
+`network_share_password`, and `external_sync_enabled`
 (default `false`). They are stored in `settings.local.json` and editable
 on the System settings page, rather than in the bootstrap `config.json`.
 

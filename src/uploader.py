@@ -60,7 +60,8 @@ class Uploader:
         settings = await self._settings_store.get()
         if settings.cloud_upload_destination == "network_share":
             try:
-                await asyncio.to_thread(write_batch, settings.network_share_path, records)
+                await asyncio.to_thread(write_batch, settings.network_share_path, records,
+                                        username=settings.network_share_username, password=settings.network_share_password)
             except (OSError, ValueError) as exc:
                 logger.error("Network folder upload failed: %s", self._format_error_message(exc))
                 return False
@@ -110,6 +111,8 @@ class Uploader:
         destination: Optional[str] = None,
         azure_blob_container_url: Optional[str] = None,
         network_share_path: Optional[str] = None,
+        network_share_username: Optional[str] = None,
+        network_share_password: Optional[str] = None,
         external_sync_enabled: Optional[bool] = None,
     ) -> tuple[bool, str]:
         """Send a synthetic test payload to validate endpoint connectivity.
@@ -132,8 +135,11 @@ class Uploader:
             return False, "Two-way sync is available for Azure Blob Storage and network folders."
         if selected == "network_share":
             folder = settings.network_share_path if network_share_path is None else network_share_path
+            username = settings.network_share_username if network_share_username is None else network_share_username.strip()
+            password = settings.network_share_password if network_share_password is None else network_share_password
             try:
-                await asyncio.to_thread(write_batch, folder, [{"test": True}], test=True, verify_read=sync)
+                await asyncio.to_thread(write_batch, folder, [{"test": True}], test=True, verify_read=sync,
+                                        username=username, password=password)
             except (OSError, ValueError) as exc:
                 return False, self._format_error_message(exc)
             return True, "Success — test JSON file created in the network folder."

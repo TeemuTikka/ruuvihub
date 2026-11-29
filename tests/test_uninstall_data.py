@@ -125,3 +125,21 @@ def test_purge_does_not_traverse_windows_junction(tmp_path):
                    check=True, capture_output=True)
     purge_data(data)
     assert (other / "archive.json").exists()
+
+
+def test_local_purge_does_not_connect_to_authenticated_smb_archive(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "settings.local.json").write_text(json.dumps({
+        "network_share_path": r"\\server\share\readings", "network_share_username": "user",
+        "network_share_password": "synthetic-secret",
+    }))
+    resolve = Path.resolve
+
+    def local_only(path, *args, **kwargs):
+        assert not str(path).startswith("\\\\"), "uninstall must not contact an SMB destination"
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", local_only)
+    purge_data(data)
+    assert not data.exists()

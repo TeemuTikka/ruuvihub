@@ -43,6 +43,8 @@ function csrfToken() {
     const headerValue = document.getElementById("cloud_auth_header_value");
     const azureContainer = document.getElementById("azure_blob_container_url");
     const networkFolder = document.getElementById("network_share_path");
+    const shareUsername = document.getElementById("network_share_username");
+    const sharePassword = document.getElementById("network_share_password");
     const sync = document.getElementById("external_sync_enabled");
 
     setResult("Testing connection...", true);
@@ -59,6 +61,8 @@ function csrfToken() {
           cloud_upload_destination: destination ? destination.value : "http",
           azure_blob_container_url: azureContainer ? azureContainer.value : "",
           network_share_path: networkFolder ? networkFolder.value : "",
+          network_share_username: shareUsername ? shareUsername.value : "",
+          network_share_password: sharePassword ? sharePassword.value : "",
           external_sync_enabled: sync && !sync.disabled && sync.checked ? "true" : "false",
         }),
         credentials: "same-origin",

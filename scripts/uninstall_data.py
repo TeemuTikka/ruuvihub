@@ -2,7 +2,7 @@
 
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import stat
 
@@ -64,9 +64,17 @@ def purge_data(directory: Path, *, remove_directory: bool = True, additional_dir
     share_roots = set()
     share = settings.get("network_share_path")
     if share:
-        if not isinstance(share, str) or not Path(share).is_absolute():
+        remote = PureWindowsPath(share) if isinstance(share, str) else None
+        direct_smb = bool(settings.get("network_share_username") and remote and remote.is_absolute() and remote.drive.startswith("\\\\"))
+        if not isinstance(share, str) or (not direct_smb and not Path(share).is_absolute()):
             raise ValueError("full removal requires an absolute network_share_path")
-        share_roots.update((Path(share), Path(share).resolve()))
+        if direct_smb:
+            # An authenticated UNC destination is remote, including on Pi;
+            # do not attempt OS access or resolution during local cleanup.
+            if Path(share).is_absolute():
+                share_roots.add(Path(share))
+        else:
+            share_roots.update((Path(share), Path(share).resolve()))
         protected.update(share_roots)
     for extra in additional_directories:
         _validate_directory(extra)

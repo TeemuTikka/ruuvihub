@@ -707,6 +707,62 @@ def test_upload_can_be_disabled_while_share_is_offline(tmp_path):
     assert store.get_sync().network_share_path == offline
 
 
+def test_smb_credentials_persist_without_rendering_saved_password(tmp_path):
+    app, store, _ = build_app(tmp_path)
+    client = TestClient(app)
+    login(client)
+    form = config_form_data(csrf_token=csrf_token(store), cloud_upload_destination="network_share",
+                            network_share_path=r"\\server\share\readings", network_share_username=r"DOMAIN\user",
+                            network_share_password="synthetic-smb-secret", cloud_upload_enabled="on")
+    result = client.post("/config", data=form, follow_redirects=False)
+    assert result.headers["location"] == "/config?saved=1"
+    restarted = SettingsStore(settings_path=str(tmp_path / "settings.local.json")).get_sync()
+    assert restarted.network_share_username == r"DOMAIN\user"
+    assert restarted.network_share_password == "synthetic-smb-secret"
+    page = client.get("/config").text
+    assert "synthetic-smb-secret" not in page
+    assert 'id="network_share_password" name="network_share_password" type="password" value=""' in page
+    form["network_share_password"] = ""
+    assert client.post("/config", data=form, follow_redirects=False).headers["location"] == "/config?saved=1"
+    assert store.get_sync().network_share_password == "synthetic-smb-secret"
+    form.update(network_share_username="", network_share_path=str(tmp_path))
+    assert client.post("/config", data=form, follow_redirects=False).headers["location"] == "/config?saved=1"
+    assert store.get_sync().network_share_password == ""
+
+
+@pytest.mark.parametrize("path,password", [("/mnt/share", "synthetic-password"), (r"\\server\share", "")])
+def test_invalid_smb_credentials_do_not_change_settings(tmp_path, path, password):
+    app, store, _ = build_app(tmp_path)
+    client = TestClient(app)
+    login(client)
+    result = client.post("/config", data=config_form_data(csrf_token=csrf_token(store),
+        cloud_upload_destination="network_share", network_share_path=path,
+        network_share_username="user", network_share_password=password), follow_redirects=False)
+    assert result.headers["location"] == "/config?error=invalid_smb_share"
+    assert store.get_sync().network_share_password == ""
+
+
+def test_smb_connection_test_uses_entered_password_without_saving(tmp_path):
+    app, store, _ = build_app(tmp_path)
+    asyncio.run(store.update(network_share_username="saved-user", network_share_password="saved-secret"))
+    client = TestClient(app)
+    login(client)
+    form = {"cloud_upload_destination": "network_share", "network_share_path": r"\\server\share",
+            "network_share_username": "candidate-user", "network_share_password": "candidate-secret"}
+    with patch("uploader.write_batch") as write:
+        result = client.post("/api/config/test-upload", data=form, headers={"X-CSRF-Token": csrf_token(store)})
+    assert result.json()["success"]
+    assert write.call_args.kwargs["username"] == "candidate-user"
+    assert write.call_args.kwargs["password"] == "candidate-secret"
+    assert store.get_sync().network_share_username == "saved-user"
+    assert store.get_sync().network_share_password == "saved-secret"
+    form.update(network_share_username="saved-user", network_share_password="")
+    with patch("uploader.write_batch") as write:
+        result = client.post("/api/config/test-upload", data=form, headers={"X-CSRF-Token": csrf_token(store)})
+    assert result.json()["success"]
+    assert write.call_args.kwargs["password"] == "saved-secret"
+
+
 def test_config_destination_persists_and_preserves_masked_azure_url(tmp_path):
     app, store, _ = build_app(tmp_path)
     client = TestClient(app)

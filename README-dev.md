@@ -160,6 +160,13 @@ Saving a network-folder setting validates its absolute-path syntax without
 filesystem access. Availability checks and file access happen only during
 transfer or an authenticated connection test, so offline shares do not
 prevent saving or disabling uploads.
+`src/smb_storage.py` provides direct credential-based UNC access using the
+locked `smbprotocol` dependency on Windows and Pi. Each operation uses its
+own SMB3-encrypted connection cache and supplies credentials to every request;
+connection tests cannot replace a concurrent transfer's session. SMB errors
+are converted to generic messages before reaching logs/UI. Blank usernames
+retain the existing OS-folder backend. Credentials live only in local settings,
+never in uploaded batches or sync destination identities.
 
 Uninstall helpers run after stopping the service/task. `scripts/uninstall_data.py`
 removes the selected local data directory and specifically configured database,

@@ -114,6 +114,15 @@ Arrange mount availability at service startup and keep `db_path` local;
 see [upload destinations](README.md#upload-destinations) for permissions,
 retention and missing-mount behavior.
 
+Alternatively, use a UNC path such as `\\server\share\ruuvihub` and fill in
+**SMB username/password**. RuuviHub then connects directly using encrypted
+SMB3, with no mount or root permissions needed. This works with Windows,
+Pi/Samba and NAS SMB3 servers; the remote folder must exist. Use
+`DOMAIN\username` for a domain account. Test connection checks the entered
+credentials before saving. A blank password field retains the saved value.
+For NFS or OS-managed credentials, keep the username empty and use the
+mounted-folder workflow above.
+
 ## Legacy archive installation
 
 The numbered archive instructions below are for the older `install.sh`

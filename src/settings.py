@@ -123,6 +123,8 @@ _STRING_FIELDS = (
     "cloud_upload_destination",
     "azure_blob_container_url",
     "network_share_path",
+    "network_share_username",
+    "network_share_password",
     "cloud_auth_header_name",
     "cloud_auth_header_value",
     "ui_username",
@@ -274,6 +276,8 @@ class Settings:
     cloud_endpoint_url: str = ""
     azure_blob_container_url: str = ""
     network_share_path: str = ""
+    network_share_username: str = ""
+    network_share_password: str = ""
     external_sync_enabled: bool = False
     cloud_auth_header_name: str = ""
     cloud_auth_header_value: str = ""

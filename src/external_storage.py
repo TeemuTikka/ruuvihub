@@ -11,6 +11,8 @@ from xml.etree import ElementTree
 
 import requests
 
+from smb_storage import validate_smb_path, write_smb_batch, list_smb_batches, read_smb_batch
+
 MAX_BATCH_BYTES = 16 * 1024 * 1024
 MAX_BATCH_RECORDS = 10_000
 
@@ -35,7 +37,11 @@ def share_directory(value: str) -> Path:
     return path
 
 
-def write_batch(folder: str, records: list[dict], *, test: bool = False, verify_read: bool = False) -> None:
+def write_batch(folder: str, records: list[dict], *, test: bool = False, verify_read: bool = False,
+                username: str = "", password: str = "") -> None:
+    if username:
+        write_smb_batch(folder, records, username, password, test=test, verify_read=verify_read)
+        return
     directory = share_directory(folder)
     name = f"ruuvihub-{'test-' if test else ''}{uuid4().hex}.json"
     temporary = directory / ("." + name + ".tmp")
@@ -58,7 +64,10 @@ def write_batch(folder: str, records: list[dict], *, test: bool = False, verify_
 
 def destination_key(settings) -> str:
     if settings.cloud_upload_destination == "network_share":
-        location = str(share_directory(settings.network_share_path).resolve())
+        if settings.network_share_username:
+            location = str(validate_smb_path(settings.network_share_path)).casefold()
+        else:
+            location = str(share_directory(settings.network_share_path).resolve())
     else:
         parts = urlsplit(settings.azure_blob_container_url.strip())
         location = urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
@@ -92,6 +101,9 @@ def read_blob_bytes(container: str, name: str) -> bytes:
 
 def list_batches(settings, marker: str = "") -> tuple[list[str], str]:
     if settings.cloud_upload_destination == "network_share":
+        if settings.network_share_username:
+            names = list_smb_batches(settings.network_share_path, settings.network_share_username, settings.network_share_password)
+            return sorted(name for name in names if is_reading_batch(name)), ""
         directory = share_directory(settings.network_share_path)
         return sorted(p.name for p in directory.iterdir() if is_reading_batch(p.name) and p.is_file() and not p.is_symlink()), ""
     document = _get_bytes(_blob_url(settings.azure_blob_container_url,
@@ -110,11 +122,15 @@ def read_batch(settings, name: str) -> list[dict]:
     if not is_reading_batch(name):
         raise ValueError("Invalid external batch name.")
     if settings.cloud_upload_destination == "network_share":
-        path = share_directory(settings.network_share_path) / name
-        if path.is_symlink():
-            raise ValueError("External batches must be regular files.")
-        with path.open("rb") as source:
-            content = source.read(MAX_BATCH_BYTES + 1)
+        if settings.network_share_username:
+            content = read_smb_batch(settings.network_share_path, name, settings.network_share_username,
+                                     settings.network_share_password, MAX_BATCH_BYTES)
+        else:
+            path = share_directory(settings.network_share_path) / name
+            if path.is_symlink():
+                raise ValueError("External batches must be regular files.")
+            with path.open("rb") as source:
+                content = source.read(MAX_BATCH_BYTES + 1)
     else:
         content = read_blob_bytes(settings.azure_blob_container_url, name)
     if len(content) > MAX_BATCH_BYTES:

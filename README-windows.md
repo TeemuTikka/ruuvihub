@@ -72,6 +72,12 @@ older uninstallers continue to preserve data.
 For a network upload destination, use a UNC path accessible to the same user
 as the scheduled task, such as `\\server\share\ruuvihub`. Configure it under
 **Settings → System settings → Cloud Upload → Local / network folder**.
+For separate share credentials, enter **SMB username** and **SMB password**;
+domain accounts can use `DOMAIN\username`. This uses a direct encrypted
+SMB3 connection, with no mapped drive or Windows credential-session changes.
+Leave the username empty to use the app user's existing access. A blank
+password input preserves its saved value; Test connection uses entered
+credentials without saving them. The SMB server folder must already exist.
 Enable **Two-way sync** to download other collectors' readings into this
 installation's dashboard. Keep SQLite on local disk. See
 [upload destinations](README.md#upload-destinations) for shared storage behavior.
