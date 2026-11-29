@@ -2,6 +2,7 @@
 """Manage releases on a bootstrapped RuuviHub Pi installation."""
 
 import argparse
+import errno
 from contextlib import contextmanager
 import fcntl
 import os
@@ -216,7 +217,7 @@ def uninstall(base: Path, *, remove_data: bool = False, system_units: Path = Pat
         if remove_data:
             # For a handed-off install this resolves to the original shared
             # directory. Run all data deletion with the service user's rights.
-            _as_user(user, _TOOLS / "pi_update_data.py", "purge-data", data)
+            _as_user(user, _TOOLS / "pi_update_data.py", "purge-data", data, base / "shared")
         (system_units / _UNIT).unlink(missing_ok=True)
         override = system_units / f"{_UNIT}.d/99-ruuvihub-managed.conf"
         override.unlink(missing_ok=True)
@@ -224,7 +225,20 @@ def uninstall(base: Path, *, remove_data: bool = False, system_units: Path = Pat
         (base / "current").unlink(missing_ok=True)
         shutil.rmtree(base / "releases")
         if remove_data:
-            shutil.rmtree(base / "shared")
+            # Never traverse service-owned data as root. The user helper has
+            # cleaned local data while retaining upload folders and mounts.
+            for name in ("config.json", "settings.local.json", "legacy-venv"):
+                path = base / "shared" / name
+                if path.is_file() or path.is_symlink():
+                    path.unlink()
+            for path in (*(base / "shared" / name for name in ("data", "backups", "venvs")), base / "shared"):
+                try:
+                    path.rmdir()
+                except FileNotFoundError:
+                    pass
+                except OSError as error:
+                    if error.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.EBUSY):
+                        raise
         # The currently executing Python code can be unlinked on Linux.
         shutil.rmtree(base / "tools", ignore_errors=False)
     (base / ".ruuvihub-update.lock").unlink(missing_ok=True)
@@ -233,7 +247,7 @@ def uninstall(base: Path, *, remove_data: bool = False, system_units: Path = Pat
         # Do not recursively delete an unexpected file outside known app paths.
         if not any(base.iterdir()):
             base.rmdir()
-    print("RuuviHub uninstalled; data removed." if remove_data else f"RuuviHub uninstalled; data kept in {base / 'shared'}.")
+    print("RuuviHub uninstalled; local data removed, upload folders and mounts preserved." if remove_data else f"RuuviHub uninstalled; data kept in {base / 'shared'}.")
 
 
 def main() -> None:

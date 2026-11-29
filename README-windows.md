@@ -63,6 +63,8 @@ to delete local data:
 - **Cancel**: leave the installation running and exit without removing files.
 
 Uploaded archives in Azure and network folders are kept in both modes.
+If an upload folder is inside the data directory, that folder and its
+ancestors remain. Mounted directories and junctions are also preserved.
 Silent uninstall preserves data unless explicitly passed `/PURGEDATA=1`.
 The new choice appears after installing a release containing this feature;
 older uninstallers continue to preserve data.

@@ -163,6 +163,11 @@ log and TLS files, including SQLite sidecars. It never recursively deletes a
 directory taken from a settings field or deletes uploaded archives. Pi runs
 this helper as the service user. Windows bundles it with the installer;
 the Inno uninstaller offers preservation or explicit permanent removal.
+Cleanup preserves the configured upload folder even when nested in local
+data, and skips mount points, Linux bind mounts and Windows junctions.
+Ancestors needed to retain those folders remain on disk. The privileged
+Pi step only removes empty data directories after the service-user cleanup;
+it never recursively deletes `shared/`.
 
 **Crash isolation** is deliberate and layered:
 - Each task's loop body is wrapped in its own `try/except Exception:

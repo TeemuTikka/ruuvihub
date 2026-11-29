@@ -97,6 +97,10 @@ when preserved. Full removal also empties that original data directory and
 specifically configured database/log/TLS files as the service user. The old
 legacy release copies outside the managed layout are left in place.
 Uploaded Azure/network archives are kept in both modes.
+Upload folders nested within local data are preserved together with their
+parent directories. Cleanup skips mounts (including bind mounts) and never
+recursively removes `shared/` as root, so retained archive paths may leave
+part of the installation directory in place after a full uninstall.
 
 Legacy `install.sh` installations continue to use
 `scripts/uninstall.sh --keep-data` to preserve `shared/`, or

@@ -1,19 +1,75 @@
 """Remove installation data after the app is stopped, as its unprivileged user."""
 
 import json
+import os
 from pathlib import Path
-import shutil
+import re
+import stat
 
 
-def purge_data(directory: Path, *, remove_directory: bool = True) -> None:
+def _validate_directory(directory: Path) -> None:
     if not directory.is_absolute() or directory.resolve() != directory or directory == Path.home() or len(directory.parents) < 2:
         raise ValueError("refusing to remove an unsafe data directory")
+
+
+def _mount_points() -> set[Path]:
+    """Include Linux bind mounts, which ismount alone cannot always detect."""
+    mountinfo = Path("/proc/self/mountinfo")
+    if not mountinfo.exists():
+        return set()
+    mounts = set()
+    for line in mountinfo.read_text(encoding="utf-8").splitlines():
+        fields = line.split()
+        if len(fields) > 4:
+            value = re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields[4])
+            mounts.add(Path(value))
+    return mounts
+
+
+def _remove_local_tree(path: Path, protected: set[Path], *, remove_root: bool = True) -> bool:
+    if path in protected or os.path.ismount(path) or getattr(path, "is_junction", lambda: False)():
+        return False
+    if path.is_symlink():
+        path.unlink()
+        return True
+    # Python 3.11 has no Path.is_junction(). Do not traverse any other
+    # Windows reparse directory (junctions and volume mount points included).
+    if getattr(path.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return False
+    if not path.is_dir():
+        path.unlink(missing_ok=True)
+        return True
+    retained = False
+    for child in path.iterdir():
+        if not _remove_local_tree(child, protected):
+            retained = True
+    if retained:
+        return False
+    if remove_root:
+        path.rmdir()
+    return True
+
+
+def purge_data(directory: Path, *, remove_directory: bool = True, additional_directories: tuple[Path, ...] = ()) -> None:
+    _validate_directory(directory)
     if not directory.exists():
         return
     # Never recursively remove a directory named by a settings field. Only
     # the known installation data directory and specifically configured files.
     settings_path = directory / "settings.local.json"
     settings = json.loads(settings_path.read_bytes()) if settings_path.exists() else {}
+    if not isinstance(settings, dict):
+        raise ValueError("full removal requires valid settings")
+    protected = _mount_points()
+    share_roots = set()
+    share = settings.get("network_share_path")
+    if share:
+        if not isinstance(share, str) or not Path(share).is_absolute():
+            raise ValueError("full removal requires an absolute network_share_path")
+        share_roots.update((Path(share), Path(share).resolve()))
+        protected.update(share_roots)
+    for extra in additional_directories:
+        _validate_directory(extra)
     files = []
     for field in ("db_path", "log_path", "tls_cert_path", "tls_key_path"):
         value = settings.get(field)
@@ -22,7 +78,7 @@ def purge_data(directory: Path, *, remove_directory: bool = True) -> None:
         path = Path(value)
         if not path.is_absolute():
             raise ValueError(f"full removal requires an absolute {field}")
-        if path.is_relative_to(directory):
+        if path.is_relative_to(directory) or path in protected or any(path.resolve().is_relative_to(root) for root in share_roots):
             continue
         if path.is_dir():
             raise ValueError(f"refusing to remove a directory configured as {field}")
@@ -31,12 +87,9 @@ def purge_data(directory: Path, *, remove_directory: bool = True) -> None:
             files.extend(Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))
     for path in files:
         path.unlink(missing_ok=True)
-    # A Pi data directory belongs to the service account, but its parent
-    # belongs to root. Empty it as that user; the caller removes the root.
-    for child in directory.iterdir():
-        if child.is_dir() and not child.is_symlink():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
-    if remove_directory:
-        directory.rmdir()
+    # Preserve archive/mount directories and their ancestors. All traversal
+    # runs as the app user; privileged callers only remove empty roots later.
+    _remove_local_tree(directory, protected, remove_root=remove_directory)
+    for extra in additional_directories:
+        if extra.exists():
+            _remove_local_tree(extra, protected, remove_root=False)
