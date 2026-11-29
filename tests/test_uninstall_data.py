@@ -143,3 +143,48 @@ def test_local_purge_does_not_connect_to_authenticated_smb_archive(tmp_path, mon
     monkeypatch.setattr(Path, "resolve", local_only)
     purge_data(data)
     assert not data.exists()
+
+
+def test_explicit_files_and_sidecars_inside_mount_are_preserved(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    mounted = tmp_path / "mounted"
+    nested = mounted / "nested"
+    nested.mkdir(parents=True)
+    fields = {"db_path": nested / "readings.db", "log_path": nested / "app.log",
+              "tls_cert_path": nested / "app.crt", "tls_key_path": nested / "app.key"}
+    paths = [*fields.values(), *(Path(str(fields["db_path"]) + suffix) for suffix in ("-wal", "-shm", "-journal"))]
+    for path in paths:
+        path.write_text("preserve")
+    (data / "settings.local.json").write_text(json.dumps({key: str(value) for key, value in fields.items()}))
+    monkeypatch.setattr(uninstall_data, "_mount_points", lambda: {Path(data.anchor), mounted})
+    purge_data(data)
+    assert all(path.read_text() == "preserve" for path in paths)
+    assert not data.exists()
+
+
+def test_explicit_sidecar_bind_mount_is_preserved_independently(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    database = tmp_path / "readings.db"
+    sidecar = Path(str(database) + "-wal")
+    database.touch()
+    sidecar.write_text("mounted sidecar")
+    (data / "settings.local.json").write_text(json.dumps({"db_path": str(database)}))
+    monkeypatch.setattr(uninstall_data, "_mount_points", lambda: {sidecar, Path(data.anchor)})
+    purge_data(data)
+    assert not database.exists()
+    assert sidecar.read_text() == "mounted sidecar"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junction behavior")
+def test_explicit_database_under_junction_is_preserved(tmp_path):
+    data, target = tmp_path / "data", tmp_path / "target"
+    data.mkdir()
+    target.mkdir()
+    junction = tmp_path / "junction"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(target)], check=True, capture_output=True)
+    (target / "readings.db").write_text("preserve")
+    (data / "settings.local.json").write_text(json.dumps({"db_path": str(junction / "readings.db")}))
+    purge_data(data)
+    assert (target / "readings.db").read_text() == "preserve"

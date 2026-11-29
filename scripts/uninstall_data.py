@@ -50,6 +50,27 @@ def _remove_local_tree(path: Path, protected: set[Path], *, remove_root: bool = 
     return True
 
 
+def _protected_file(path: Path, directory: Path, mounts: set[Path], shares: set[Path]) -> bool:
+    """Apply the same boundaries to individually configured files and sidecars."""
+    path = Path(os.path.abspath(path))
+    if any(path.is_relative_to(root) for root in shares):
+        return True
+    for ancestor in (path, *path.parents):
+        # The filesystem containing the installation is our local baseline;
+        # other mount points, including bind mounts, must remain untouched.
+        if (ancestor in mounts or os.path.ismount(ancestor)) and not directory.is_relative_to(ancestor):
+            return True
+        try:
+            info = ancestor.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True  # Cannot prove that this path is safe to remove.
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return True
+    return False
+
+
 def purge_data(directory: Path, *, remove_directory: bool = True, additional_directories: tuple[Path, ...] = ()) -> None:
     _validate_directory(directory)
     if not directory.exists():
@@ -60,7 +81,8 @@ def purge_data(directory: Path, *, remove_directory: bool = True, additional_dir
     settings = json.loads(settings_path.read_bytes()) if settings_path.exists() else {}
     if not isinstance(settings, dict):
         raise ValueError("full removal requires valid settings")
-    protected = _mount_points()
+    mounts = _mount_points()
+    protected = mounts.copy()
     share_roots = set()
     share = settings.get("network_share_path")
     if share:
@@ -86,7 +108,7 @@ def purge_data(directory: Path, *, remove_directory: bool = True, additional_dir
         path = Path(value)
         if not path.is_absolute():
             raise ValueError(f"full removal requires an absolute {field}")
-        if path.is_relative_to(directory) or path in protected or any(path.resolve().is_relative_to(root) for root in share_roots):
+        if path.is_relative_to(directory) or _protected_file(path, directory, mounts, share_roots):
             continue
         if path.is_dir():
             raise ValueError(f"refusing to remove a directory configured as {field}")
@@ -94,7 +116,8 @@ def purge_data(directory: Path, *, remove_directory: bool = True, additional_dir
         if field == "db_path":
             files.extend(Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))
     for path in files:
-        path.unlink(missing_ok=True)
+        if not _protected_file(path, directory, mounts, share_roots):
+            path.unlink(missing_ok=True)
     # Preserve archive/mount directories and their ancestors. All traversal
     # runs as the app user; privileged callers only remove empty roots later.
     _remove_local_tree(directory, protected, remove_root=remove_directory)

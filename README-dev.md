@@ -186,6 +186,8 @@ data, and skips mount points, Linux bind mounts and Windows junctions.
 Ancestors needed to retain those folders remain on disk. The privileged
 Pi step only removes empty data directories after the service-user cleanup;
 it never recursively deletes `shared/`.
+Individually configured database/log/TLS files and SQLite sidecars obey those
+same boundaries, including mounted or junction ancestors outside the data root.
 
 **Crash isolation** is deliberate and layered:
 - Each task's loop body is wrapped in its own `try/except Exception:

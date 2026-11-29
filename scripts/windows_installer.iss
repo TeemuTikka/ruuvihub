@@ -168,9 +168,7 @@ begin
     finally
       FindClose(Files);
     end;
-  end
-  else
-    Result := True;
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -178,5 +176,5 @@ begin
   { Do not stop the task or delete data until all startup confirmation is done. }
   if CurUninstallStep = usUninstall then
     if not StopForUninstall then
-      RaiseException('Could not finish RuuviHub removal. Application files were kept; check task and data permissions.');
+      RaiseException('Could not verify that the RuuviHub task was stopped. Application files were kept. Repair or reinstall RuuviHub and retry, or check task and data permissions.');
 end;
