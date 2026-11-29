@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from pi_activation import _is_version, _sync_directory, PiActivation
 from pi_release import latest_pi_artifact, stage_pi_release
+from pi_management import refresh_from_release
 from pi_update_data import MANAGED_ENVIRONMENT
 
 _UNIT = "ruuvihub.service"
@@ -195,6 +196,11 @@ def manage(base: Path, command: str) -> None:
                 raise
         print(f"Selected {activation.versions()[0]}.")
         _prune(base, user, activation)
+        if command == "update":
+            try:
+                refresh_from_release(base, prepared, (_TOOLS / "release-public.hex").read_bytes())
+            except (OSError, KeyError, ValueError) as error:
+                print(f"Warning: release selected, but management refresh failed: {error}. Retry bootstrap --refresh-tools.", file=sys.stderr)
 
 
 def uninstall(base: Path, *, remove_data: bool = False, system_units: Path = Path("/etc/systemd/system")) -> None:
@@ -243,6 +249,7 @@ def uninstall(base: Path, *, remove_data: bool = False, system_units: Path = Pat
         shutil.rmtree(base / "tools", ignore_errors=False)
     (base / ".ruuvihub-update.lock").unlink(missing_ok=True)
     (base / ".ruuvihub-switch.json").unlink(missing_ok=True)
+    (base / "ruuvihub-manage").unlink(missing_ok=True)
     if remove_data:
         # Do not recursively delete an unexpected file outside known app paths.
         if not any(base.iterdir()):

@@ -12,23 +12,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from pi_activation import _is_version, _sync_directory
 from pi_handoff import handoff
+from pi_management import FILES as _TOOLS, write_tools as _write_tools
 from pi_release import _extract, latest_pi_artifact, stage_pi_release
 from pi_update import _UNIT, _as_user, _healthy, _prepare, _require_trusted_path, _service_user, _systemctl, _update_lock
-
-_TOOLS = (
-    "pi_activation.py", "pi_release.py", "pi_update.py", "pi_update_data.py",
-    "prepare_pi_venv.py", "release_fetch.py", "release_metadata.py", "uninstall_data.py", "release-public.hex",
-)
-
-
-def _write_tools(tools: Path, payload: dict[str, bytes]) -> None:
-    tools.mkdir(parents=True)
-    for name in _TOOLS:
-        (tools / name).write_bytes(payload[name])
-        (tools / name).chmod(0o644)
 
 
 def _key(payload: dict[str, bytes]) -> Ed25519PublicKey:
@@ -235,11 +225,28 @@ def install(base: Path, user: str, payload: dict[str, bytes], system_units: Path
     print(f"Installed and started {artifact.version}.")
 
 
+def refresh_tools(base: Path, payload: dict[str, bytes]) -> None:
+    """Add/repair management commands without changing the app or its data."""
+    if base != base.resolve(strict=True):
+        raise ValueError("use the canonical managed installation path")
+    for path in (base / "tools", base / "releases", base / "shared"):
+        _require_trusted_path(path)
+    _service_user(base)
+    _check_legacy_processes()
+    with _update_lock(base):
+        installed_key = (base / "tools/release-public.hex").read_text(encoding="ascii").strip()
+        if bytes.fromhex(installed_key) != _key(payload).public_bytes(Encoding.Raw, PublicFormat.Raw):
+            raise ValueError("bootstrap signing key does not match the installed trust anchor")
+        _write_tools(base / "tools", payload)
+    print(f"Management commands refreshed. Run {base / 'ruuvihub-manage'} without sudo.")
+
+
 def main(payload: dict[str, bytes]) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--legacy-base", type=Path, default=Path("/home/pi/ruuvihub"))
     mode.add_argument("--fresh", action="store_true", help="install the latest signed release on a new Pi")
+    mode.add_argument("--refresh-tools", action="store_true", help="add/repair the menu on an existing managed install")
     parser.add_argument("--user", help="existing unprivileged service account for --fresh")
     parser.add_argument("--base-dir", type=Path, default=Path("/opt/ruuvihub"))
     args = parser.parse_args()
@@ -247,7 +254,11 @@ def main(payload: dict[str, bytes]) -> None:
         parser.error("run the bootstrap with sudo")
     os.umask(0o022)
     try:
-        if args.fresh:
+        if args.refresh_tools:
+            if args.user:
+                parser.error("--user requires --fresh")
+            refresh_tools(args.base_dir, payload)
+        elif args.fresh:
             if not args.user:
                 parser.error("--fresh requires --user")
             install(args.base_dir, args.user, payload)

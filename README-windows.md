@@ -37,7 +37,33 @@ the terminal you run it from.
 
 The app and its Python runtime install under
 `%LOCALAPPDATA%\Programs\RuuviHub`; data lives under `%LOCALAPPDATA%\RuuviHub`.
-Open PowerShell under the same Windows account. Check the installed/latest
+After installing a release containing the management menu, open CMD or
+PowerShell under the same Windows account:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\RuuviHub\ruuvihub-manage.cmd"
+```
+
+In CMD, run `"%LOCALAPPDATA%\Programs\RuuviHub\ruuvihub-manage.cmd"`.
+The menu automatically checks signed release metadata at startup and shows
+whether an update is available. Its choices are install latest signed update,
+revert, uninstall, and exit; there is no separate version-check choice.
+If the check fails, installed/previous versions remain visible and revert
+and uninstall work offline. Update/revert reopen the menu with the selected
+release's bundled Python, including after automatic recovery from a failure.
+If the latest release is already retained after a revert, the update choice
+offers to select that local release through the existing revert backend.
+Management files remain outside app releases, so the menu survives reverting
+to a release that predates it. Unsupported/custom task layouts require repair.
+
+Uninstall defaults to keeping data. Purge requires typing
+`PURGE RUUVIHUB DATA`; Cancel returns without stopping the application.
+The menu exits its Python process before invoking the registered Windows
+uninstaller, allowing bundled runtimes to be removed. Uploaded archives,
+mounted folders and junctions are preserved in both modes. A registered
+uninstaller without purge support requires repair/reinstall before purging.
+
+The direct updater commands remain available. Check the installed/latest
 version with `status`, then install the latest release with `update`:
 
 ```powershell

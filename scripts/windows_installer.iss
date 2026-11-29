@@ -27,6 +27,11 @@ SolidCompression=yes
 [Files]
 Source: "{#PayloadDirectory}\*"; DestDir: "{tmp}\payload"; Flags: dontcopy noencryption recursesubdirs
 Source: "windows_update.cmd"; DestDir: "{app}"; DestName: "ruuvihub-update.cmd"; Flags: ignoreversion
+Source: "windows_manage.cmd"; DestDir: "{app}"; DestName: "ruuvihub-manage.cmd"; Flags: ignoreversion
+Source: "{#PayloadDirectory}\management\*"; DestDir: "{app}\management"; Flags: ignoreversion recursesubdirs
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\RuuviHub.User_is1"; ValueType: dword; ValueName: "RuuviHubPurgeData"; ValueData: "1"; Flags: uninsdeletevalue
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\releases"

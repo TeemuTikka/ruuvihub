@@ -959,6 +959,35 @@ published stable tag before signing. It runs both versions' startup paths
 with synthetic data and separate dependencies, then checks that both
 versions can read and write settings and SQLite after the upgrade and revert.
 
+#### Shared terminal management menu
+
+`scripts/manage.py` implements the numbered menu for Windows CMD/PowerShell
+and Pi terminals. Startup discovers installed/previous versions locally and
+checks signed release metadata for updates. Network/signature failures leave
+offline actions available. Uninstall defaults to preservation and requires
+an exact phrase for purge. The menu returns action codes to thin platform
+supervisors rather than holding a Python process across release switches.
+
+Windows installs `ruuvihub-manage.cmd` and persistent `management/` modules.
+`windows_manage.ps1` validates the per-user task, launches the shared menu
+with the selected bundled console interpreter, runs existing update/revert
+logic, then rediscovers the runtime. For uninstall, it waits for Python to
+exit, validates the current user's registered Inno uninstaller, and delegates
+removal with an explicit data choice. An installer registry capability gates
+purging independently of the selected app version.
+
+Pi installs `ruuvihub-manage` beside `tools/`. The shell launcher runs the
+menu unprivileged using system Python and elevates only individual backend
+actions. `pi_management.py` installs a complete set of trusted management
+inputs under the updater lock, replacing individual files atomically so
+running scripts are never overwritten in place. Successful signed updates
+refresh tools from the verified release while preserving the installed key;
+revert leaves the management baseline intact. Bootstrap `--refresh-tools`
+adds the menu to existing managed installations or repairs an interrupted
+refresh. It checks the managed service and matching key without changing
+release selection or persistent data. This explicit transition is needed
+because older installed updaters cannot install newly introduced tools.
+
 #### Windows release payload
 
 On Windows x64, run the payload builder with an x64 build Python from the

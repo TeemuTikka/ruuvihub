@@ -51,6 +51,39 @@ not overwrite that directory on a retry.
 
 ## Quick start: update
 
+New bootstraps install the shared terminal menu. Start it **without sudo**:
+
+```bash
+/opt/ruuvihub/ruuvihub-manage
+```
+
+It automatically checks signed release metadata and reports updates at
+startup. Choose install latest signed update, revert, uninstall, or exit.
+There is no separate version-check choice. An unavailable check does not
+prevent offline revert or uninstall. The menu asks for sudo only when
+executing a backend action, and refreshes status after update/revert attempts.
+If latest is already retained after a revert, the update choice offers to
+select it locally using the existing revert backend.
+Uninstall defaults to keeping data; purge requires typing
+`PURGE RUUVIHUB DATA`. Cancel leaves the application running. Archive and
+mount protections are the same as the direct uninstall commands below.
+
+**Existing managed installation without a menu?** Download the current
+`ruuvihub-pi-bootstrap.pyz` from the official latest release and run:
+
+```bash
+sudo /usr/bin/python3 -I ./ruuvihub-pi-bootstrap.pyz --refresh-tools
+```
+
+This validates the existing managed service and signing key, then refreshes
+management files without switching the app or changing its data. For a
+custom managed root, add `--base-dir /opt/custom-ruuvihub` to the bootstrap
+command and run `/opt/custom-ruuvihub/ruuvihub-manage`. Subsequent signed
+updates refresh these tools; app revert retains them. Interrupted tool
+refreshes can be repaired by repeating `--refresh-tools`. Legacy `install.sh`
+layouts must first use the documented signed-updater handoff; the menu
+does not run unsigned legacy update or removal scripts.
+
 For installations using the signed installer/updater, run on the Pi:
 
 ```bash

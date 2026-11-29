@@ -105,6 +105,14 @@ python scripts/build_release.py v1.1.0 --output-dir dist --minimum-updater-versi
 
 The local metadata alone is unsigned and must not be used to authenticate an update.
 
+Release archives and the Pi bootstrap include the shared terminal management
+menu and its launcher. Windows installers also install persistent management
+modules and register purge support for their uninstaller. When validating a
+release containing management changes, test menu startup, runtime reselection
+after update/revert, and uninstall handoff. Existing Pi installations add or
+repair the menu with the new bootstrap's `--refresh-tools` mode; a previously
+installed updater does not automatically acquire that new installation step.
+
 The Windows job builds the installer on a Windows runner using a pinned,
 hash-verified embeddable Python ZIP and Inno Setup compiler. It uses the
 public-key variable from the protected `release-signing` environment;

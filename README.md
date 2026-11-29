@@ -39,7 +39,18 @@ setup. You need a Bluetooth LE adapter, Bluetooth turned on, and RuuviTags in ra
 RuuviHub runs under your signed-in account and scanning pauses when you sign
 out. Settings and readings are kept in `%LOCALAPPDATA%\RuuviHub`.
 
-**Update:** open PowerShell under the same Windows account and run:
+**Management menu:** after installing a release containing the menu, open
+PowerShell under the same Windows account and run:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\RuuviHub\ruuvihub-manage.cmd"
+```
+
+In CMD, run `"%LOCALAPPDATA%\Programs\RuuviHub\ruuvihub-manage.cmd"`.
+The menu automatically checks for a signed update and offers update, revert,
+uninstall, and exit.
+
+**Update without the menu:** run in PowerShell:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\RuuviHub\ruuvihub-update.cmd" update
@@ -72,7 +83,17 @@ Use a Pi with **64-bit Raspberry Pi OS**, **Python 3.11+**, and internet access.
 The installer downloads and verifies the release. Settings, readings, logs,
 and certificates are stored under `/opt/ruuvihub/shared/data/`.
 
-**Update:** on the Pi, run:
+**Management menu:** new bootstraps install the menu. Start it without sudo:
+
+```bash
+/opt/ruuvihub/ruuvihub-manage
+```
+
+The menu automatically checks for a signed update and offers update, revert,
+uninstall, and exit. It uses sudo only for backend actions. Existing managed
+installations can add it using the [Pi guide's refresh-tools instructions](README-pi.md#quick-start-update).
+
+**Update without the menu:** on the Pi, run:
 
 ```bash
 sudo /usr/bin/python3 -Es /opt/ruuvihub/tools/pi_update.py update
