@@ -76,6 +76,7 @@
         <select id="cloud_upload_destination" name="cloud_upload_destination">
           <option value="http" {% if settings.cloud_upload_destination == 'http' %}selected{% endif %}>HTTP endpoint</option>
           <option value="azure_blob" {% if settings.cloud_upload_destination == 'azure_blob' %}selected{% endif %}>Azure Blob Storage</option>
+          <option value="network_share" {% if settings.cloud_upload_destination == 'network_share' %}selected{% endif %}>Local / network folder</option>
         </select>
       </div>
       <div class="field field-narrow">
@@ -102,13 +103,25 @@
       <div class="field field-full" data-upload-destination="azure_blob" {% if settings.cloud_upload_destination != 'azure_blob' %}hidden{% endif %}>
         <label for="azure_blob_container_url">Container SAS URL</label>
         <input id="azure_blob_container_url" name="azure_blob_container_url" type="password" value="" autocomplete="new-password" placeholder="https://account.blob.core.windows.net/container?…">
-        <p class="hint">Paste the full container URL with its SAS token. {% if settings.azure_blob_container_url %}A URL is saved; leave blank to keep it.{% endif %}</p>
+        <p class="hint">Paste the full container URL with its SAS token. Two-way sync also needs Read and List permissions. {% if settings.azure_blob_container_url %}A URL is saved; leave blank to keep it.{% endif %}</p>
         <p class="hint">Each upload creates a new JSON blob. Test connection creates a small test blob.</p>
+      </div>
+
+      <div class="field field-full" data-upload-destination="network_share" {% if settings.cloud_upload_destination != 'network_share' %}hidden{% endif %}>
+        <label for="network_share_path">Folder path</label>
+        <input id="network_share_path" name="network_share_path" type="text" value="{{ settings.network_share_path }}" placeholder="\\server\share\ruuvihub or /mnt/ruuvihub">
+        <p class="hint">Use an existing folder accessible to the app account. On Pi, mount the share first. Each upload writes a separate JSON batch.</p>
+      </div>
+
+      <div class="field field-full checkbox-row" data-external-sync {% if settings.cloud_upload_destination == 'http' %}hidden{% endif %}>
+        <input id="external_sync_enabled" name="external_sync_enabled" type="checkbox" {% if settings.external_sync_enabled %}checked{% endif %}>
+        <label for="external_sync_enabled">Two-way sync: also download missing readings</label>
+        <p class="hint">Adds readings to this installation and its dashboard. Keeps local retention rules; does not copy settings or delete remote data.</p>
       </div>
 
       <div class="field field-full checkbox-row">
         <input id="cloud_upload_enabled" name="cloud_upload_enabled" type="checkbox" {% if settings.cloud_upload_enabled %}checked{% endif %}>
-        <label for="cloud_upload_enabled">Enable cloud upload</label>
+        <label for="cloud_upload_enabled">Enable external upload / sync</label>
       </div>
 
       <div class="field field-full test-connection-row">

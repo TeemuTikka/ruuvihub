@@ -11,7 +11,7 @@ from build_release import _VERSION
 
 _MODULES = (
     "release_fetch.py", "release_metadata.py", "windows_activation.py",
-    "windows_release.py", "windows_task.py",
+    "windows_release.py", "windows_task.py", "uninstall_data.py",
 )
 
 

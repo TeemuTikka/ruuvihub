@@ -67,7 +67,7 @@ class SettingsCorruptError(RuntimeError):
 # banner, not a forced flow) to change these on the Account settings page.
 DEFAULT_UI_USERNAME = "admin"
 DEFAULT_UI_PASSWORD = "ruuvihub"
-UPLOAD_DESTINATIONS = ("http", "azure_blob")
+UPLOAD_DESTINATIONS = ("http", "azure_blob", "network_share")
 
 _PBKDF2_ITERATIONS = 260_000
 
@@ -122,6 +122,7 @@ _STRING_FIELDS = (
     "cloud_endpoint_url",
     "cloud_upload_destination",
     "azure_blob_container_url",
+    "network_share_path",
     "cloud_auth_header_name",
     "cloud_auth_header_value",
     "ui_username",
@@ -133,6 +134,7 @@ _STRING_FIELDS = (
 _BOOL_FIELDS = (
     "scan_enabled",
     "cloud_upload_enabled",
+    "external_sync_enabled",
     "dashboard_show_storage_info",
     "history_backfill_enabled",
     "history_backfill_on_startup",
@@ -271,6 +273,8 @@ class Settings:
     cloud_upload_destination: str = "http"
     cloud_endpoint_url: str = ""
     azure_blob_container_url: str = ""
+    network_share_path: str = ""
+    external_sync_enabled: bool = False
     cloud_auth_header_name: str = ""
     cloud_auth_header_value: str = ""
 

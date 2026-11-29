@@ -1,10 +1,9 @@
-"""Cloud uploader for RuuviHub.
+"""External uploads and optional additive sync for RuuviHub readings.
 
-Uploads batches to an HTTP endpoint (POST) or Azure Blob container (PUT).
-Both use ``run_in_executor`` so the asyncio event loop stays responsive.
-If no HTTP endpoint is configured yet, it falls back to logging
-the JSON payload at INFO level and reports success so the pending queue
-can still be exercised during local setup.
+HTTP is upload-only. Azure Blob and OS-accessible network folders exchange
+immutable JSON batches while every collector keeps its own local SQLite.
+Blocking I/O runs outside the event loop. Enabled uploads without a valid
+destination fail without acknowledging the local queue.
 """
 
 import asyncio
@@ -12,6 +11,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone
+from dataclasses import replace
 from email.utils import format_datetime
 from functools import partial
 from typing import Optional
@@ -20,6 +20,7 @@ from uuid import uuid4
 
 import requests
 
+from external_storage import destination_key, list_batches, read_batch, read_blob_bytes, write_batch
 from settings import Settings, SettingsStore, UPLOAD_DESTINATIONS
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,14 @@ class Uploader:
             return True
 
         settings = await self._settings_store.get()
+        if settings.cloud_upload_destination == "network_share":
+            try:
+                await asyncio.to_thread(write_batch, settings.network_share_path, records)
+            except (OSError, ValueError) as exc:
+                logger.error("Network folder upload failed: %s", self._format_error_message(exc))
+                return False
+            logger.info("Network folder upload successful (%d record(s))", len(records))
+            return True
         if settings.cloud_upload_destination == "azure_blob":
             try:
                 response = await self._put_blob(settings.azure_blob_container_url.strip(), records)
@@ -100,6 +109,8 @@ class Uploader:
         auth_header_value: Optional[str] = None,
         destination: Optional[str] = None,
         azure_blob_container_url: Optional[str] = None,
+        network_share_path: Optional[str] = None,
+        external_sync_enabled: Optional[bool] = None,
     ) -> tuple[bool, str]:
         """Send a synthetic test payload to validate endpoint connectivity.
 
@@ -116,12 +127,26 @@ class Uploader:
         selected = destination if destination is not None else settings.cloud_upload_destination
         if selected not in UPLOAD_DESTINATIONS:
             return False, "Select a supported upload destination."
+        sync = settings.external_sync_enabled if external_sync_enabled is None else external_sync_enabled
+        if selected == "http" and sync:
+            return False, "Two-way sync is available for Azure Blob Storage and network folders."
+        if selected == "network_share":
+            folder = settings.network_share_path if network_share_path is None else network_share_path
+            try:
+                await asyncio.to_thread(write_batch, folder, [{"test": True}], test=True, verify_read=sync)
+            except (OSError, ValueError) as exc:
+                return False, self._format_error_message(exc)
+            return True, "Success — test JSON file created in the network folder."
         if selected == "azure_blob":
             container = azure_blob_container_url if azure_blob_container_url is not None else settings.azure_blob_container_url
             payload = [{"mac": "TEST", "timestamp": datetime.now(timezone.utc).isoformat(), "test": True}]
             try:
                 response = await self._put_blob(container.strip(), payload, test=True)
                 response.raise_for_status()
+                if sync:
+                    candidate = replace(settings, cloud_upload_destination=selected, azure_blob_container_url=container)
+                    await asyncio.to_thread(list_batches, candidate)
+                    await asyncio.to_thread(read_blob_bytes, container, response._ruuvihub_blob_name)
             except (requests.RequestException, ValueError) as exc:
                 return False, self._format_error_message(exc)
             return True, f"Success ({response.status_code}) — test JSON blob created in the container."
@@ -152,6 +177,51 @@ class Uploader:
 
         return True, f"Success ({response.status_code})"
 
+    async def prepare_sync(self, storage) -> None:
+        settings = await self._settings_store.get()
+        if settings.external_sync_enabled and settings.cloud_upload_destination in ("azure_blob", "network_share"):
+            if settings.cloud_upload_destination == "azure_blob":
+                validate_azure_blob_container_url(settings.azure_blob_container_url.strip())
+            destination = await asyncio.to_thread(destination_key, settings)
+            await storage.prepare_sync_destination(destination)
+
+    async def sync(self, storage) -> int:
+        """Download unseen immutable batches; never mirror external deletions."""
+        settings = await self._settings_store.get()
+        if not settings.external_sync_enabled:
+            return 0
+        if settings.cloud_upload_destination not in ("azure_blob", "network_share"):
+            logger.error("Two-way sync requires Azure Blob Storage or a network folder")
+            return 0
+        imported = 0
+        try:
+            if settings.cloud_upload_destination == "azure_blob":
+                validate_azure_blob_container_url(settings.azure_blob_container_url.strip())
+            destination = await asyncio.to_thread(destination_key, settings)
+            marker = ""
+            seen_markers = set()
+            while True:
+                names, next_marker = await asyncio.to_thread(list_batches, settings, marker)
+                for name in names:
+                    if await storage.has_imported_batch(destination, name):
+                        continue
+                    try:
+                        records = await asyncio.to_thread(read_batch, settings, name)
+                        imported += await storage.import_batch(destination, name, records, settings.db_retention_days)
+                    except (OSError, ValueError, requests.RequestException) as exc:
+                        logger.error("External batch %s import failed: %s", name, self._format_error_message(exc))
+                if not next_marker:
+                    break
+                if next_marker in seen_markers:
+                    raise ValueError("External storage repeated a listing marker.")
+                seen_markers.add(next_marker)
+                marker = next_marker
+        except (OSError, ValueError, requests.RequestException) as exc:
+            logger.error("External sync failed: %s", self._format_error_message(exc))
+        if imported:
+            logger.info("External sync imported %d missing reading(s)", imported)
+        return imported
+
     async def _post(
         self, url: str, payload: list[dict], headers: dict[str, str]
     ) -> requests.Response:
@@ -180,6 +250,7 @@ class Uploader:
         response.raise_for_status()
         if response.status_code != 201:
             raise requests.RequestException("Azure did not confirm blob creation.", response=response)
+        response._ruuvihub_blob_name = name
         return response
 
     @staticmethod

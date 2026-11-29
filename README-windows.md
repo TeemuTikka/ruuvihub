@@ -53,8 +53,26 @@ to return to the previous version, run:
 ```
 
 `revert` works offline and keeps the current data. To uninstall, use **Settings >
-Apps > Installed apps**; remove your data directory separately only if
-you no longer need its contents.
+Apps > Installed apps > RuuviHub > Uninstall**. The uninstaller asks whether
+to delete local data:
+
+- **No** (default): remove the scheduled task and application, preserving
+  settings, SQLite, logs, certificates and backups for a later reinstall.
+- **Yes**: also permanently remove `%LOCALAPPDATA%\RuuviHub` and configured
+  database/log/TLS files outside that directory, including SQLite sidecars.
+- **Cancel**: leave the installation running and exit without removing files.
+
+Uploaded archives in Azure and network folders are kept in both modes.
+Silent uninstall preserves data unless explicitly passed `/PURGEDATA=1`.
+The new choice appears after installing a release containing this feature;
+older uninstallers continue to preserve data.
+
+For a network upload destination, use a UNC path accessible to the same user
+as the scheduled task, such as `\\server\share\ruuvihub`. Configure it under
+**Settings → System settings → Cloud Upload → Local / network folder**.
+Enable **Two-way sync** to download other collectors' readings into this
+installation's dashboard. Keep SQLite on local disk. See
+[upload destinations](README.md#upload-destinations) for shared storage behavior.
 
 ### Windows 11 validation
 

@@ -13,6 +13,7 @@ from history_backfill import run_backfill_for_known_tags
 from mac_utils import canonicalize_mac, resolve_known_mac
 from settings import hash_password, UPLOAD_DESTINATIONS
 from uploader import validate_azure_blob_container_url
+from external_storage import share_directory
 from web.auth import (
     create_session_cookie,
     require_login_api,
@@ -28,6 +29,8 @@ _ERROR_MESSAGES = {
     "invalid_values": "One or more settings values were invalid (intervals/timeouts/limits must be positive numbers, retention must not be negative).",
     "missing_endpoint": "Cannot enable cloud upload without an endpoint URL.",
     "invalid_destination": "Select a supported upload destination.",
+    "invalid_share": "Use an existing absolute network folder path accessible to the app account.",
+    "invalid_sync": "Two-way sync requires Azure Blob Storage or a network folder.",
     "missing_azure_container": "Enter an Azure Blob container SAS URL before enabling upload.",
     "invalid_azure_container": "Enter an HTTPS Azure Blob container SAS URL, including its SAS token.",
 }
@@ -171,6 +174,15 @@ async def save_config(
     if destination not in UPLOAD_DESTINATIONS:
         return RedirectResponse("/config?error=invalid_destination", status_code=303)
     azure_container = str(form.get("azure_blob_container_url", "")).strip() or current_settings.azure_blob_container_url
+    network_share = str(form.get("network_share_path", current_settings.network_share_path)).strip()
+    external_sync = form.get("external_sync_enabled") is not None
+    if external_sync and destination == "http":
+        return RedirectResponse("/config?error=invalid_sync", status_code=303)
+    if destination == "network_share":
+        try:
+            share_directory(network_share, check_exists=False)
+        except (OSError, ValueError):
+            return RedirectResponse("/config?error=invalid_share", status_code=303)
     if destination == "azure_blob":
         if cloud_upload_enabled and not azure_container:
             return RedirectResponse("/config?error=missing_azure_container", status_code=303)
@@ -198,6 +210,8 @@ async def save_config(
             "cloud_upload_destination": destination,
             "cloud_endpoint_url": cloud_endpoint_url,
             "azure_blob_container_url": azure_container,
+            "network_share_path": network_share,
+            "external_sync_enabled": external_sync,
             "cloud_auth_header_name": str(
                 form.get("cloud_auth_header_name", current_settings.cloud_auth_header_name)
             ).strip(),
@@ -338,6 +352,8 @@ async def test_upload_connection(
     cloud_auth_header_value: str = Form(""),
     cloud_upload_destination: str | None = Form(None),
     azure_blob_container_url: str = Form(""),
+    network_share_path: str = Form(""),
+    external_sync_enabled: bool = Form(False),
     _username: str = Depends(require_login_api),
 ):
     await verify_csrf(request, request.headers.get("X-CSRF-Token", ""))
@@ -355,5 +371,7 @@ async def test_upload_connection(
         auth_header_value=header_value,
         destination=cloud_upload_destination,
         azure_blob_container_url=azure_blob_container_url.strip() or settings.azure_blob_container_url,
+        network_share_path=network_share_path.strip() or settings.network_share_path,
+        external_sync_enabled=external_sync_enabled,
     )
     return {"success": success, "message": message}

@@ -120,6 +120,12 @@ if __name__ == "__main__":
             check_settings(Path(path))
         elif command == "prune-environments":
             prune_environments(Path(path), set(args))
+        elif command == "purge-data":
+            # -I deliberately omits the script directory from sys.path.
+            # Load only the adjacent helper from the trusted management tree.
+            from runpy import run_path
+            purge_data = run_path(str(Path(__file__).with_name("uninstall_data.py")))["purge_data"]
+            purge_data(Path(path), remove_directory=False)
         else:
             sys.exit("unknown data command")
     except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:

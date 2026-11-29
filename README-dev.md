@@ -141,9 +141,28 @@ files are created in the repository root.
 | Task | Function | What it does |
 |---|---|---|
 | Scan | `scan_loop` | Every `scan_interval_seconds`, scans for tags (`scanner.scan`) and stores readings (`Storage.add`). |
-| Upload | `upload_loop` | Every `upload_interval_seconds`, if `cloud_upload_enabled` is on, uploads pending readings (`Uploader.upload`) and prunes old DB rows (`Storage.prune`). |
+| Upload | `upload_loop` | Every `upload_interval_seconds`, if `cloud_upload_enabled` is on, uploads pending readings (`Uploader.upload`), optionally imports external batches (`Uploader.sync`), and prunes old DB rows (`Storage.prune`). |
 | History backfill | `history_backfill_loop` | On by default (startup pass). If `history_backfill_enabled`, pulls each known tag's on-device GATT history log (`history_backfill.run_backfill_for_known_tags`) to fill gaps, on startup and/or on an interval. |
 | Web | `web_server_loop` | Runs the embedded FastAPI app (`web.app.run_web_server`), which starts one or two uvicorn `Server.serve()` coroutines (HTTPS + an optional plain-HTTP redirect, see `src/web/app.py` below). |
+
+`src/external_storage.py` handles immutable JSON batches in an OS-accessible
+network folder or Azure Blob container. Each collector retains its own local
+SQLite database. `Storage` fingerprints readings for import deduplication,
+records imported batch names transactionally, and updates its dashboard cache
+after each successful import. Imported rows start acknowledged to prevent
+upload/download loops. A durable destination marker queues existing local
+history once when enabling sync to a new destination. These additive schema
+changes preserve compatibility with older releases' named-column inserts.
+Sync supports Azure listing pagination and bounded downloads; generic HTTP
+endpoints remain upload-only. See [upload destinations](README.md#upload-destinations)
+for permissions and retention semantics.
+
+Uninstall helpers run after stopping the service/task. `scripts/uninstall_data.py`
+removes the selected local data directory and specifically configured database,
+log and TLS files, including SQLite sidecars. It never recursively deletes a
+directory taken from a settings field or deletes uploaded archives. Pi runs
+this helper as the service user. Windows bundles it with the installer;
+the Inno uninstaller offers preservation or explicit permanent removal.
 
 **Crash isolation** is deliberate and layered:
 - Each task's loop body is wrapped in its own `try/except Exception:
@@ -403,14 +422,21 @@ always reads the current cloud endpoint/auth on every call:
   using the optional configured header. `azure_blob` creates a unique JSON
   block blob in `azure_blob_container_url`, preserving the SAS query string.
   Azure uploads require HTTP 201 and do not follow redirects or use HTTP
-  endpoint credentials. Blocking requests run in the executor.
+  endpoint credentials. `network_share` writes a unique JSON file to the
+  existing `network_share_path` using a temporary file and rename.
+  Blocking requests and filesystem operations run in the executor.
   Upload failures return `False`, leaving readings pending for retry.
   HTTP's disabled-upload/no-endpoint logging stub remains available.
 - **`test_upload()`** accepts transient destination/URL overrides and sends
   a synthetic record without changing settings or the pending queue. Azure
   tests create a uniquely named `ruuvihub-test-*.json` blob. Errors shown in
   the UI and upload logs redact request URLs to keep SAS credentials private.
-- `cloud_upload_destination` is validated against `http` and `azure_blob`;
+- **`prepare_sync(storage)` / `sync(storage)`** queue retained history once
+  per destination and download unseen batches when `external_sync_enabled`
+  is true. The upload loop runs them before upload and after acknowledgement,
+  including cycles with no pending local readings. Downloads update local
+  SQLite and its in-memory cache without entering the outbound queue.
+- `cloud_upload_destination` is validated against `http`, `azure_blob`, and `network_share`;
   older settings files default to `http`. The Azure field accepts an HTTPS
   container SAS URL (`sr=c`), saved in the existing private settings file.
 

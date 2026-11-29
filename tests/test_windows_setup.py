@@ -85,3 +85,45 @@ def test_controlled_update_refuses_stale_selection_then_installs_new_version(set
     assert actions == [("switch", "v1.3.0")]
     assert (retained / "VERSION").read_text() == "v1.2.0"
     assert (data / "settings.local.json").read_text() == "persisted settings"
+
+
+@pytest.mark.parametrize("remove_data", [False, True])
+def test_uninstall_stops_task_before_optional_data_removal(setup, monkeypatch, remove_data):
+    import json
+    base, data, _, _, _ = setup
+    (data / "settings.local.json").write_text(json.dumps({"db_path": str(data / "readings.db")}))
+    (data / "readings.db").touch()
+    actions = []
+
+    class Task:
+        def selected(self):
+            return "v1.3.0"
+
+        def stop(self):
+            assert data.exists()
+            actions.append("stop")
+
+        def remove(self):
+            assert data.exists()
+            actions.append("remove")
+
+    monkeypatch.setattr(windows_setup, "UserTask", lambda *args: Task())
+    windows_setup.uninstall(base, data, remove_data=remove_data)
+    assert actions == ["stop", "remove"]
+    assert data.exists() is not remove_data
+
+
+def test_failed_task_stop_preserves_data(setup, monkeypatch):
+    base, data, _, _, _ = setup
+
+    class Task:
+        def selected(self):
+            return "v1.3.0"
+
+        def stop(self):
+            raise RuntimeError("cannot stop")
+
+    monkeypatch.setattr(windows_setup, "UserTask", lambda *args: Task())
+    with pytest.raises(RuntimeError, match="cannot stop"):
+        windows_setup.uninstall(base, data, remove_data=True)
+    assert (data / "settings.local.json").exists()

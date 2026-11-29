@@ -35,6 +35,9 @@ Type: files; Name: "{app}\update.lock"
 Type: dirifempty; Name: "{app}"
 
 [Code]
+var
+  PurgeUserData: Boolean;
+
 function CurrentVersionParameter: String;
 begin
   Result := ExpandConstant('{param:EXPECTEDCURRENT|}');
@@ -120,8 +123,27 @@ end;
 
 function InitializeUninstall: Boolean;
 var
+  Answer: Integer;
+begin
+  Result := False;
+  PurgeUserData := ExpandConstant('{param:PURGEDATA|0}') = '1';
+  if not UninstallSilent then
+  begin
+    Answer := MsgBox('Also permanently delete your RuuviHub readings, settings, logs, certificates and backups?' + #13#10 +
+      'Yes: remove the app and its data. No: remove the app and keep data for reinstall.' + #13#10 +
+      'Uploaded files in Azure or network folders are always kept.',
+      mbConfirmation, MB_YESNOCANCEL or MB_DEFBUTTON2);
+    if Answer = IDCANCEL then
+      Exit;
+    PurgeUserData := Answer = IDYES;
+  end;
+  Result := True;
+end;
+
+function StopForUninstall: Boolean;
+var
   Files: TFindRec;
-  Path, Candidate: String;
+  Path, Candidate, Params: String;
   ExitCode: Integer;
 begin
   Result := False;
@@ -133,9 +155,14 @@ begin
         Candidate := Path + Files.Name;
         if FileExists(Candidate + '\setup.py') and FileExists(Candidate + '\runtime\python.exe') then
         begin
-          Result := RunHelper(Candidate, 'uninstall --base-dir "' + AppDirectory +
-            '" --data-dir "' + DataDirectory + '"', ExitCode);
-          Break;
+          if (not PurgeUserData) or FileExists(Candidate + '\src\uninstall_data.py') then
+          begin
+            Params := 'uninstall --base-dir "' + AppDirectory + '" --data-dir "' + DataDirectory + '"';
+            if PurgeUserData then
+              Params := Params + ' --purge-data';
+            Result := RunHelper(Candidate, Params, ExitCode);
+            Break;
+          end;
         end;
       until not FindNext(Files);
     finally
@@ -144,7 +171,12 @@ begin
   end
   else
     Result := True;
-  if not Result then
-    SuppressibleMsgBox('Could not stop the RuuviHub task. No files have been removed.',
-      mbError, MB_OK, IDOK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  { Do not stop the task or delete data until all startup confirmation is done. }
+  if CurUninstallStep = usUninstall then
+    if not StopForUninstall then
+      RaiseException('Could not finish RuuviHub removal. Application files were kept; check task and data permissions.');
 end;
