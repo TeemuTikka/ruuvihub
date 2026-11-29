@@ -69,7 +69,10 @@ def test_failed_update_check_preserves_offline_revert_and_uninstall(error):
 
 
 def test_uninstall_default_and_explicit_purge():
-    assert run_menu(["3", ""])[0] == manage.KEEP_DATA
+    kept, message = run_menu(["3", ""])
+    assert kept == manage.KEEP_DATA
+    assert "database, settings, logs, certificates and backups" in message
+    assert "Network-share archives and other uploaded files are always kept" in message
     assert run_menu(["3", "1"])[0] == manage.KEEP_DATA
     result, output = run_menu(["3", "2", manage.PURGE_CONFIRMATION])
     assert result == manage.PURGE_DATA

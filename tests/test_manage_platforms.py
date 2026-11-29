@@ -106,16 +106,26 @@ exit (Start-RuuviMenu $Base (Join-Path $Base 'data'))
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native CMD")
-def test_cmd_launcher_can_finish_after_uninstall_deletes_it(tmp_path):
-    launcher = tmp_path / "ruuvihub-manage.cmd"
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_cmd_launcher_can_finish_after_uninstall_deletes_it(tmp_path, exit_code):
+    base = tmp_path / "app with spaces"
+    base.mkdir()
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    launcher = base / "ruuvihub-manage.cmd"
     shutil.copyfile(SCRIPTS / "windows_manage.cmd", launcher)
-    (tmp_path / "management").mkdir()
-    (tmp_path / "management/windows_manage.ps1").write_text(
-        "param($BaseDir)\nRemove-Item -LiteralPath (Join-Path $BaseDir 'ruuvihub-manage.cmd')\nexit 0\n",
+    (base / "management").mkdir()
+    (base / "management/windows_manage.ps1").write_text(
+        "param($BaseDir)\nRemove-Item -LiteralPath (Join-Path $BaseDir 'ruuvihub-manage.cmd')\n"
+        f"exit {exit_code}\n",
     )
-    completed = subprocess.run([os.environ["COMSPEC"], "/d", "/c", str(launcher)], capture_output=True, text=True, timeout=30)
-    assert completed.returncode == 0, completed.stdout + completed.stderr
+    completed = subprocess.run(
+        [os.environ["COMSPEC"], "/d", "/c", str(launcher)], capture_output=True, text=True, timeout=30,
+        env=os.environ | {"TEMP": str(temporary), "TMP": str(temporary)},
+    )
+    assert completed.returncode == exit_code, completed.stdout + completed.stderr
     assert not launcher.exists()
+    assert "The batch file cannot be found" not in completed.stderr
 
 
 @pytest.mark.parametrize("purge", [False, True])

@@ -85,11 +85,13 @@ def uninstall(base: Path, data: Path, *, remove_data: bool = False) -> None:
         raise ValueError("application files and user data must be separate canonical paths")
     with install_lock(base):
         task = UserTask(base, data)
-        if task.selected() is not None:
+        selected = task.selected() is not None
+        if selected:
             task.stop()
-            task.remove()
         if remove_data:
             purge_data(data)
+        if selected:
+            task.remove()
         # Inno Setup removes the app directories after this process exits.
 
 

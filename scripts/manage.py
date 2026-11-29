@@ -68,6 +68,8 @@ class Backend:
 
 def uninstall_menu(read=input, write=print) -> int | None:
     write("\nUninstall RuuviHub")
+    write("Local data includes the database, settings, logs, certificates and backups.")
+    write("Network-share archives and other uploaded files are always kept.")
     write("1. Remove application; keep local data [default]")
     write("2. Remove application and purge local data")
     write("0. Cancel")

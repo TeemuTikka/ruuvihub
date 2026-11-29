@@ -104,7 +104,7 @@ def test_uninstall_stops_task_before_optional_data_removal(setup, monkeypatch, r
             actions.append("stop")
 
         def remove(self):
-            assert data.exists()
+            assert data.exists() is not remove_data
             actions.append("remove")
 
     monkeypatch.setattr(windows_setup, "UserTask", lambda *args: Task())
@@ -126,4 +126,34 @@ def test_failed_task_stop_preserves_data(setup, monkeypatch):
     monkeypatch.setattr(windows_setup, "UserTask", lambda *args: Task())
     with pytest.raises(RuntimeError, match="cannot stop"):
         windows_setup.uninstall(base, data, remove_data=True)
+    assert (data / "settings.local.json").exists()
+
+
+@pytest.mark.parametrize("failure", [ValueError("unsafe path"), PermissionError("access denied")])
+def test_failed_purge_preserves_registered_task_and_application(setup, monkeypatch, failure):
+    base, data, _, _, _ = setup
+    base.mkdir()
+    installed = base / "application"
+    installed.write_text("installed code")
+    actions = []
+
+    class Task:
+        def selected(self):
+            return "v1.3.0"
+
+        def stop(self):
+            actions.append("stop")
+
+        def remove(self):
+            pytest.fail("failed purge removed the scheduled task")
+
+    def fail_purge(path):
+        assert actions == ["stop"]
+        raise failure
+
+    monkeypatch.setattr(windows_setup, "UserTask", lambda *args: Task())
+    monkeypatch.setattr(windows_setup, "purge_data", fail_purge)
+    with pytest.raises(type(failure), match=str(failure)):
+        windows_setup.uninstall(base, data, remove_data=True)
+    assert installed.read_text() == "installed code"
     assert (data / "settings.local.json").exists()

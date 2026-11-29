@@ -975,6 +975,10 @@ logic, then rediscovers the runtime. For uninstall, it waits for Python to
 exit, validates the current user's registered Inno uninstaller, and delegates
 removal with an explicit data choice. An installer registry capability gates
 purging independently of the selected app version.
+The CMD entry point transfers execution to a temporary batch copy before
+starting the supervisor; the installed entry point can then be removed
+without CMD trying to resume a deleted file. Windows stops its task before
+purging data and unregisters it only after cleanup succeeds.
 
 Pi installs `ruuvihub-manage` beside `tools/`. The shell launcher runs the
 menu unprivileged using system Python and elevates only individual backend

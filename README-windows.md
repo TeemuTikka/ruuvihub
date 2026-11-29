@@ -62,6 +62,9 @@ The menu exits its Python process before invoking the registered Windows
 uninstaller, allowing bundled runtimes to be removed. Uploaded archives,
 mounted folders and junctions are preserved in both modes. A registered
 uninstaller without purge support requires repair/reinstall before purging.
+The CMD launcher transfers execution to a temporary copy before removal so
+it can finish after its installed file is deleted. Failed data cleanup keeps
+the stopped scheduled task registered, allowing repair or a later retry.
 
 The direct updater commands remain available. Check the installed/latest
 version with `status`, then install the latest release with `update`:
