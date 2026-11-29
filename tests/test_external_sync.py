@@ -203,6 +203,18 @@ def test_download_limits_and_traversal(tmp_path, monkeypatch):
         external_storage.read_batch(store, "ruuvihub-large.json")
 
 
+def test_share_path_validation_does_not_access_filesystem(tmp_path):
+    missing = str(tmp_path / "offline-share")
+    with patch.object(Path, "is_dir", side_effect=AssertionError("validation must not probe a share")), \
+         patch.object(Path, "stat", side_effect=AssertionError("validation must not stat a share")):
+        assert external_storage.validate_share_path(missing) == Path(missing)
+        for invalid in ("", "relative/share", missing + "\x00"):
+            with pytest.raises(ValueError):
+                external_storage.validate_share_path(invalid)
+    with pytest.raises(ValueError, match="existing"):
+        external_storage.share_directory(missing)
+
+
 @pytest.mark.asyncio
 async def test_azure_sync_connection_test_checks_list_and_read_access(tmp_path):
     store = store_at(tmp_path / "collector", tmp_path, "azure_blob")

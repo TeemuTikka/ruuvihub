@@ -19,9 +19,18 @@ def is_reading_batch(name: str) -> bool:
     return bool(re.fullmatch(r"ruuvihub-[A-Za-z0-9_-]+\.json", name)) and not name.startswith("ruuvihub-test-")
 
 
-def share_directory(value: str, *, check_exists: bool = True) -> Path:
+def validate_share_path(value: str) -> Path:
+    """Validate administrator configuration without accessing the filesystem."""
     path = Path(value)
-    if not value.strip() or not path.is_absolute() or (check_exists and not path.is_dir()):
+    if not value.strip() or not path.is_absolute() or "\x00" in value:
+        raise ValueError("Use an absolute network folder path accessible to the app account.")
+    return path
+
+
+def share_directory(value: str) -> Path:
+    """Open the filesystem boundary only for transfer/connection operations."""
+    path = validate_share_path(value)
+    if not path.is_dir():
         raise ValueError("Use an existing absolute network folder path accessible to the app account.")
     return path
 

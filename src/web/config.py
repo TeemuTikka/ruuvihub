@@ -13,7 +13,7 @@ from history_backfill import run_backfill_for_known_tags
 from mac_utils import canonicalize_mac, resolve_known_mac
 from settings import hash_password, UPLOAD_DESTINATIONS
 from uploader import validate_azure_blob_container_url
-from external_storage import share_directory
+from external_storage import validate_share_path
 from web.auth import (
     create_session_cookie,
     require_login_api,
@@ -180,8 +180,8 @@ async def save_config(
         return RedirectResponse("/config?error=invalid_sync", status_code=303)
     if destination == "network_share":
         try:
-            share_directory(network_share, check_exists=False)
-        except (OSError, ValueError):
+            validate_share_path(network_share)
+        except ValueError:
             return RedirectResponse("/config?error=invalid_share", status_code=303)
     if destination == "azure_blob":
         if cloud_upload_enabled and not azure_container:

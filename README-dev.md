@@ -156,6 +156,10 @@ changes preserve compatibility with older releases' named-column inserts.
 Sync supports Azure listing pagination and bounded downloads; generic HTTP
 endpoints remain upload-only. See [upload destinations](README.md#upload-destinations)
 for permissions and retention semantics.
+Saving a network-folder setting validates its absolute-path syntax without
+filesystem access. Availability checks and file access happen only during
+transfer or an authenticated connection test, so offline shares do not
+prevent saving or disabling uploads.
 
 Uninstall helpers run after stopping the service/task. `scripts/uninstall_data.py`
 removes the selected local data directory and specifically configured database,
