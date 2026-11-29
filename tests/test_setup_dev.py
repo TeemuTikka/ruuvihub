@@ -1,6 +1,6 @@
 """Check F5 setup recovery and interpreter discovery across host platforms."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -55,6 +55,9 @@ def test_real_probe_detects_missing_pip(tmp_path):
 def test_discovers_python_without_path(monkeypatch, platform, expected):
     monkeypatch.setattr(setup_dev, "os", SimpleNamespace(name="nt" if platform == "win32" else "posix"))
     monkeypatch.setattr(setup_dev.sys, "platform", platform)
+    if platform == "darwin":
+        # Use the simulated platform's path rules even on a Windows runner.
+        monkeypatch.setattr(setup_dev, "Path", PurePosixPath)
     monkeypatch.setattr(setup_dev.shutil, "which", lambda name: None)
     monkeypatch.setattr(setup_dev, "usable_python", lambda command: command == expected)
     assert setup_dev.find_python() == expected
