@@ -39,7 +39,18 @@ setup. You need a Bluetooth LE adapter, Bluetooth turned on, and RuuviTags in ra
 RuuviHub runs under your signed-in account and scanning pauses when you sign
 out. Settings and readings are kept in `%LOCALAPPDATA%\RuuviHub`.
 
-**Update:** open PowerShell under the same Windows account and run:
+**Management menu:** after installing a release containing the menu, open
+PowerShell under the same Windows account and run:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\RuuviHub\ruuvihub-manage.cmd"
+```
+
+In CMD, run `"%LOCALAPPDATA%\Programs\RuuviHub\ruuvihub-manage.cmd"`.
+The menu automatically checks for a signed update and offers update, revert,
+uninstall, and exit.
+
+**Update without the menu:** run in PowerShell:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\RuuviHub\ruuvihub-update.cmd" update
@@ -72,7 +83,17 @@ Use a Pi with **64-bit Raspberry Pi OS**, **Python 3.11+**, and internet access.
 The installer downloads and verifies the release. Settings, readings, logs,
 and certificates are stored under `/opt/ruuvihub/shared/data/`.
 
-**Update:** on the Pi, run:
+**Management menu:** new bootstraps install the menu. Start it without sudo:
+
+```bash
+/opt/ruuvihub/ruuvihub-manage
+```
+
+The menu automatically checks for a signed update and offers update, revert,
+uninstall, and exit. It uses sudo only for backend actions. Existing managed
+installations can add it using the [Pi guide's refresh-tools instructions](README-pi.md#quick-start-update).
+
+**Update without the menu:** on the Pi, run:
 
 ```bash
 sudo /usr/bin/python3 -Es /opt/ruuvihub/tools/pi_update.py update
@@ -164,11 +185,77 @@ Choose **Upload destination** under **Settings → System settings → Cloud Upl
   a JSON array of readings. The SAS must permit creating/writing blobs.
   Both account-key-signed and user-delegation container SAS URLs work;
   user-delegation access also depends on the creator's Azure data permissions.
+- **Local / network folder** writes separate JSON batch files into an existing
+  folder. On Windows, use an absolute UNC path such as
+  `\\server\share\ruuvihub`. Enter an optional **SMB username and password**
+  to connect directly from Windows or Pi, without mounting the share.
+  Domain accounts can use `DOMAIN\username` or `username@domain`.
+  Direct authenticated connections require SMB3 encryption and an existing
+  folder. The supplied account needs write access and read/list access for
+  sync. Shares may be hosted by Windows, Pi/Samba, or a NAS.
+  UNC paths must name both a server and a share; a server name alone is invalid.
+  Without an SMB username, access uses the app account's existing OS permissions:
+  on Pi mount the SMB/NFS share first and use its absolute path, for example
+  `/mnt/ruuvihub`. NFS credentials remain managed by the OS. Avoid mapped
+  Windows drive letters that may be unavailable to the scheduled task.
+
+The SMB password input is masked and never filled with the stored password.
+Leave it blank to keep the saved password. **Test connection** uses the entered
+username/password without saving them; it checks write access and, for sync,
+read/list access. Tests and transfers use separate credential-scoped sessions.
+Passwords are stored with other credentials in private `settings.local.json`;
+protect access to that file and its backups. To return to OS-managed access,
+clear the SMB username and select a local/mounted folder; saving clears the
+stored SMB password too. Changing credentials applies on the next transfer.
+
+Both installations can use the same Azure container or network folder. Keep
+each installation's `db_path` on its own local disk; do not share a live
+SQLite database. Every upload creates a separate batch, so collectors do
+not overwrite one another. Network folder batches become visible only
+after writing completes. If the folder is unavailable, readings remain in
+the local pending queue; the app does not create a replacement folder.
+On Pi, ensure the mount is available before service startup: an unmounted
+but still-existing mountpoint cannot be distinguished from a local folder.
+Direct SMB connections with a username/password do not use a mountpoint.
+
+Enable **Two-way sync: also download missing readings** to import retained
+readings from the selected Azure container or folder on each upload cycle.
+Also enable **external upload / sync** to run the transfer loop. Azure sync
+requires **Read and List** SAS permissions in addition to Create/Write.
+HTTP endpoints remain upload-only because there is no common history
+download protocol.
+
+Sync adds missing readings to local SQLite and the dashboard, and never
+copies settings, passwords, logs, certificates, or local database files.
+On first sync to a destination (and when changing destinations), existing
+retained local history is queued for publication. Repeated batches are
+deduplicated by reading contents; independent observations of the same
+sensor with different timestamps remain separate. Imported readings are
+not uploaded back to the same destination. Batch imports and checkpoints
+commit together, so incomplete imports retry after restart. Test files
+and unfinished uploads are ignored. Batches are immutable: do not edit
+previously imported files in place.
+Folder imports reject symlinks, Windows reparse files and non-regular files,
+and verify the opened file's identity before reading it.
+
+Local retention applies to downloaded data too. Previously processed batches
+are not continually reimported after local pruning, and deleting remote
+files does not delete local readings. Remote archives have no automatic
+retention; manage that separately. Configured local retention can also
+expire pending readings during a long outage; use `db_retention_days: 0`
+to retain them indefinitely. Sync accepts batches up to 10,000 readings
+and 16 MiB. Failed or invalid batches are logged and retried independently.
+
+The live settings fields are `cloud_upload_destination` (`http`, `azure_blob`,
+or `network_share`), `network_share_path`, `network_share_username`,
+`network_share_password`, and `external_sync_enabled`
+(default `false`). They are stored in `settings.local.json` and editable
+on the System settings page, rather than in the bootstrap `config.json`.
 
 The Azure SAS input is masked and never filled with the saved secret.
 Leave it blank to keep the saved URL. **Test connection** tests the selected
 candidate destination without saving settings or uploading pending sensor
-readings; for Azure it creates a small `ruuvihub-test-*.json` blob. Enable
+readings; for Azure or a folder it creates a small `ruuvihub-test-*.json` file. Enable
 cloud upload and save when the test succeeds. SAS URLs expire, so replace
 an expired URL in the System settings page. Failed uploads stay pending for retry.
 

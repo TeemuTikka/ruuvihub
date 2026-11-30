@@ -8,7 +8,11 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 from tempfile import mkdtemp, TemporaryDirectory
+
+# Also run from persistent management/ using an older retained runtime.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -16,6 +20,7 @@ from release_metadata import STABLE_VERSION, _version_parts
 from windows_activation import Activation, install_lock
 from windows_release import verify_installer
 from windows_task import UserTask, replace_durably
+from uninstall_data import purge_data
 
 
 def backup_data(data: Path) -> None:
@@ -79,12 +84,17 @@ def install_payload(
             activation.switch(version, backup=lambda: backup_data(data))
 
 
-def uninstall(base: Path, data: Path) -> None:
+def uninstall(base: Path, data: Path, *, remove_data: bool = False) -> None:
+    if base.resolve() != base or data.resolve() != data or base.is_relative_to(data) or data.is_relative_to(base):
+        raise ValueError("application files and user data must be separate canonical paths")
     with install_lock(base):
         task = UserTask(base, data)
-        if task.selected() is not None:
-            task.stop()
-            task.remove()
+        if task.selected() is None:
+            raise ValueError("no managed task is registered; repair or reinstall before uninstalling")
+        task.stop()
+        if remove_data:
+            purge_data(data)
+        task.remove()
         # Inno Setup removes the app directories after this process exits.
 
 
@@ -96,6 +106,7 @@ def main() -> None:
     parser.add_argument("--base-dir", type=Path)
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--expected-current")
+    parser.add_argument("--purge-data", action="store_true", help="also delete settings, database, logs, certificates and backups")
     args = parser.parse_args()
     payload = Path(__file__).resolve().parent
     try:
@@ -110,7 +121,7 @@ def main() -> None:
                 expected_current=args.expected_current,
             )
         else:
-            uninstall(args.base_dir.resolve(), args.data_dir.resolve())
+            uninstall(args.base_dir.absolute(), args.data_dir.absolute(), remove_data=args.purge_data)
     except (OSError, KeyError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
         parser.exit(1, f"RuuviHub setup: {error}\n")
 

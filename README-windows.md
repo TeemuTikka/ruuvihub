@@ -37,7 +37,36 @@ the terminal you run it from.
 
 The app and its Python runtime install under
 `%LOCALAPPDATA%\Programs\RuuviHub`; data lives under `%LOCALAPPDATA%\RuuviHub`.
-Open PowerShell under the same Windows account. Check the installed/latest
+After installing a release containing the management menu, open CMD or
+PowerShell under the same Windows account:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\RuuviHub\ruuvihub-manage.cmd"
+```
+
+In CMD, run `"%LOCALAPPDATA%\Programs\RuuviHub\ruuvihub-manage.cmd"`.
+The menu automatically checks signed release metadata at startup and shows
+whether an update is available. Its choices are install latest signed update,
+revert, uninstall, and exit; there is no separate version-check choice.
+If the check fails, installed/previous versions remain visible and revert
+and uninstall work offline. Update/revert reopen the menu with the selected
+release's bundled Python, including after automatic recovery from a failure.
+If the latest release is already retained after a revert, the update choice
+offers to select that local release through the existing revert backend.
+Management files remain outside app releases, so the menu survives reverting
+to a release that predates it. Unsupported/custom task layouts require repair.
+
+Uninstall defaults to keeping data. Purge requires typing
+`PURGE RUUVIHUB DATA`; Cancel returns without stopping the application.
+The menu exits its Python process before invoking the registered Windows
+uninstaller, allowing bundled runtimes to be removed. Uploaded archives,
+mounted folders and junctions are preserved in both modes. A registered
+uninstaller without purge support requires repair/reinstall before purging.
+The CMD launcher transfers execution to a temporary copy before removal so
+it can finish after its installed file is deleted. Failed data cleanup keeps
+the stopped scheduled task registered, allowing repair or a later retry.
+
+The direct updater commands remain available. Check the installed/latest
 version with `status`, then install the latest release with `update`:
 
 ```powershell
@@ -53,8 +82,41 @@ to return to the previous version, run:
 ```
 
 `revert` works offline and keeps the current data. To uninstall, use **Settings >
-Apps > Installed apps**; remove your data directory separately only if
-you no longer need its contents.
+Apps > Installed apps > RuuviHub > Uninstall**. The uninstaller asks whether
+to delete local data:
+
+- **No** (default): remove the scheduled task and application, preserving
+  settings, SQLite, logs, certificates and backups for a later reinstall.
+- **Yes**: also permanently remove `%LOCALAPPDATA%\RuuviHub` and configured
+  database/log/TLS files outside that directory, including SQLite sidecars.
+- **Cancel**: leave the installation running and exit without removing files.
+
+Uploaded archives in Azure and network folders are kept in both modes.
+If an upload folder is inside the data directory, that folder and its
+ancestors remain. Mounted directories and junctions are also preserved.
+This protection also covers configured database/log/TLS files beneath those
+directories. UNC files are never removed, and a data/backup directory inside
+the configured upload folder is preserved in full. If installer helpers are
+missing or damaged, uninstall stops
+without deleting application files; repair/reinstall the app before retrying.
+It also stops if the managed task is missing or cannot be verified/stopped;
+an absent task does not prove that a manually started instance has exited.
+Silent uninstall preserves data unless explicitly passed `/PURGEDATA=1`.
+The new choice appears after installing a release containing this feature;
+older uninstallers continue to preserve data.
+
+For a network upload destination, use a UNC path accessible to the same user
+as the scheduled task, such as `\\server\share\ruuvihub`. Configure it under
+**Settings → System settings → Cloud Upload → Local / network folder**.
+For separate share credentials, enter **SMB username** and **SMB password**;
+domain accounts can use `DOMAIN\username`. This uses a direct encrypted
+SMB3 connection, with no mapped drive or Windows credential-session changes.
+Leave the username empty to use the app user's existing access. A blank
+password input preserves its saved value; Test connection uses entered
+credentials without saving them. The SMB server folder must already exist.
+Enable **Two-way sync** to download other collectors' readings into this
+installation's dashboard. Keep SQLite on local disk. See
+[upload destinations](README.md#upload-destinations) for shared storage behavior.
 
 ### Windows 11 validation
 
@@ -184,7 +246,11 @@ dummy sensors and 24 hours of seeded history in a disposable database,
 or **RuuviHub: Real sensors + Browser** to run the real scanner with your
 regular settings. Both open `http://localhost:8080` with plain HTTP.
 The pre-launch task uses `python` to create `.venv` if needed and install
-runtime dependencies; both launches use that environment.
+runtime dependencies; both launches use that environment. The task checks
+that the environment runs Python 3.11+ and has pip. An unusable environment
+is preserved in an ignored `.venv.broken-*` folder and rebuilt using an
+installed Python 3.11+ (including one found through `py -3`). You can delete
+the backup folder after a successful launch.
 For test discovery, select `.venv` as described in
 [README-dev.md](README-dev.md#vs-code). The real-sensor launch sets
 `RUUVIHUB_DISABLE_HTTPS=true` to avoid certificate warnings. Running

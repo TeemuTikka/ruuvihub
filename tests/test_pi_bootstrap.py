@@ -84,7 +84,7 @@ def test_bootstrap_publishes_same_app_and_environment_before_handoff(monkeypatch
 
         monkeypatch.setattr(pi_bootstrap, "handoff", verify_handoff)
         scripts = Path(pi_bootstrap.__file__).parent
-        payload = {name: (scripts / name).read_bytes() for name in pi_bootstrap._TOOLS if name.endswith(".py")}
+        payload = {name: (scripts / name).read_bytes() for name in pi_bootstrap._TOOLS if name != "release-public.hex"}
         payload["release-public.hex"] = b"01" * 32
         pi_bootstrap.bootstrap(legacy, base, payload)
 

@@ -27,6 +27,11 @@ SolidCompression=yes
 [Files]
 Source: "{#PayloadDirectory}\*"; DestDir: "{tmp}\payload"; Flags: dontcopy noencryption recursesubdirs
 Source: "windows_update.cmd"; DestDir: "{app}"; DestName: "ruuvihub-update.cmd"; Flags: ignoreversion
+Source: "windows_manage.cmd"; DestDir: "{app}"; DestName: "ruuvihub-manage.cmd"; Flags: ignoreversion
+Source: "{#PayloadDirectory}\management\*"; DestDir: "{app}\management"; Flags: ignoreversion recursesubdirs
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\RuuviHub.User_is1"; ValueType: dword; ValueName: "RuuviHubPurgeData"; ValueData: "1"; Flags: uninsdeletevalue
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\releases"
@@ -35,6 +40,9 @@ Type: files; Name: "{app}\update.lock"
 Type: dirifempty; Name: "{app}"
 
 [Code]
+var
+  PurgeUserData: Boolean;
+
 function CurrentVersionParameter: String;
 begin
   Result := ExpandConstant('{param:EXPECTEDCURRENT|}');
@@ -55,7 +63,7 @@ begin
   Result := ExpandConstant('{localappdata}\RuuviHub');
 end;
 
-function RunHelper(const ReleaseDir, Params: String; var ExitCode: Integer): Boolean;
+function RunPythonHelper(const ReleaseDir, Helper, Params: String; var ExitCode: Integer): Boolean;
 var
   Python: String;
 begin
@@ -64,10 +72,15 @@ begin
   if not FileExists(Python) then
     Python := ReleaseDir + '\runtime\python.exe';
   Result := Exec(Python,
-    '-I -B "' + ReleaseDir + '\setup.py" ' + Params,
+    '-I -B "' + Helper + '" ' + Params,
     ReleaseDir, SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
   if not Result then
     Log('RuuviHub setup helper failed with code ' + IntToStr(ExitCode));
+end;
+
+function RunHelper(const ReleaseDir, Params: String; var ExitCode: Integer): Boolean;
+begin
+  Result := RunPythonHelper(ReleaseDir, ReleaseDir + '\setup.py', Params, ExitCode);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -120,31 +133,60 @@ end;
 
 function InitializeUninstall: Boolean;
 var
+  Answer: Integer;
+begin
+  Result := False;
+  PurgeUserData := ExpandConstant('{param:PURGEDATA|0}') = '1';
+  if not UninstallSilent then
+  begin
+    Answer := MsgBox('Also permanently delete your RuuviHub readings, settings, logs, certificates and backups?' + #13#10 +
+      'Yes: remove the app and its data. No: remove the app and keep data for reinstall.' + #13#10 +
+      'Uploaded files in Azure or network folders are always kept.',
+      mbConfirmation, MB_YESNOCANCEL or MB_DEFBUTTON2);
+    if Answer = IDCANCEL then
+      Exit;
+    PurgeUserData := Answer = IDYES;
+  end;
+  Result := True;
+end;
+
+function StopForUninstall: Boolean;
+var
   Files: TFindRec;
-  Path, Candidate: String;
+  Path, Candidate, Helper, Params: String;
   ExitCode: Integer;
 begin
   Result := False;
+  Helper := AppDirectory + '\management\windows_setup.py';
+  if not FileExists(Helper) then
+    Exit;
+  if PurgeUserData and not FileExists(AppDirectory + '\management\uninstall_data.py') then
+    Exit;
   Path := AppDirectory + '\releases\';
   if FindFirst(Path + 'v*', Files) then
   begin
     try
       repeat
         Candidate := Path + Files.Name;
-        if FileExists(Candidate + '\setup.py') and FileExists(Candidate + '\runtime\python.exe') then
+        if FileExists(Candidate + '\runtime\python.exe') then
         begin
-          Result := RunHelper(Candidate, 'uninstall --base-dir "' + AppDirectory +
-            '" --data-dir "' + DataDirectory + '"', ExitCode);
+          Params := 'uninstall --base-dir "' + AppDirectory + '" --data-dir "' + DataDirectory + '"';
+          if PurgeUserData then
+            Params := Params + ' --purge-data';
+          Result := RunPythonHelper(Candidate, Helper, Params, ExitCode);
           Break;
         end;
       until not FindNext(Files);
     finally
       FindClose(Files);
     end;
-  end
-  else
-    Result := True;
-  if not Result then
-    SuppressibleMsgBox('Could not stop the RuuviHub task. No files have been removed.',
-      mbError, MB_OK, IDOK);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  { Do not stop the task or delete data until all startup confirmation is done. }
+  if CurUninstallStep = usUninstall then
+    if not StopForUninstall then
+      RaiseException('Could not verify that the RuuviHub task was stopped. Application files were kept. Repair or reinstall RuuviHub and retry, or check task and data permissions.');
 end;

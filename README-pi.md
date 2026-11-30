@@ -51,6 +51,39 @@ not overwrite that directory on a retry.
 
 ## Quick start: update
 
+New bootstraps install the shared terminal menu. Start it **without sudo**:
+
+```bash
+/opt/ruuvihub/ruuvihub-manage
+```
+
+It automatically checks signed release metadata and reports updates at
+startup. Choose install latest signed update, revert, uninstall, or exit.
+There is no separate version-check choice. An unavailable check does not
+prevent offline revert or uninstall. The menu asks for sudo only when
+executing a backend action, and refreshes status after update/revert attempts.
+If latest is already retained after a revert, the update choice offers to
+select it locally using the existing revert backend.
+Uninstall defaults to keeping data; purge requires typing
+`PURGE RUUVIHUB DATA`. Cancel leaves the application running. Archive and
+mount protections are the same as the direct uninstall commands below.
+
+**Existing managed installation without a menu?** Download the current
+`ruuvihub-pi-bootstrap.pyz` from the official latest release and run:
+
+```bash
+sudo /usr/bin/python3 -I ./ruuvihub-pi-bootstrap.pyz --refresh-tools
+```
+
+This validates the existing managed service and signing key, then refreshes
+management files without switching the app or changing its data. For a
+custom managed root, add `--base-dir /opt/custom-ruuvihub` to the bootstrap
+command and run `/opt/custom-ruuvihub/ruuvihub-manage`. Subsequent signed
+updates refresh these tools; app revert retains them. Interrupted tool
+refreshes can be repaired by repeating `--refresh-tools`. Legacy `install.sh`
+layouts must first use the documented signed-updater handoff; the menu
+does not run unsigned legacy update or removal scripts.
+
 For installations using the signed installer/updater, run on the Pi:
 
 ```bash
@@ -72,6 +105,58 @@ release with their Python environments.
 [Switch an existing install to the signed updater](#switch-an-existing-install-to-the-signed-updater)
 before using these commands, or continue with
 [legacy archive updates](#legacy-archive-updates).
+
+## Quick start: uninstall
+
+After updating to a release containing these commands, run the management
+script from the selected release. This also works when the bootstrap's
+original `tools/pi_update.py` predates uninstall support:
+
+```bash
+# Remove the service and application; retain settings, readings, logs and backups.
+sudo /usr/bin/python3 -Es /opt/ruuvihub/current/scripts/pi_update.py uninstall --keep-data
+
+# Alternatively, also permanently delete local persistent data.
+sudo /usr/bin/python3 -Es /opt/ruuvihub/current/scripts/pi_update.py uninstall --purge-data
+```
+
+Without either flag, managed uninstall preserves data. Use `--base-dir DIR`
+for a custom managed layout. These are alternative commands: once the app
+is removed, its command is no longer available. Retained data stays under
+`shared/`; back it up before removing the remaining directory or reinstalling
+(the fresh installer requires an absent destination). For an installation
+handed off from the legacy layout, original data stays at its original path
+when preserved. Full removal also empties that original data directory and
+specifically configured database/log/TLS files as the service user. The old
+legacy release copies outside the managed layout are left in place.
+Uploaded Azure/network archives are kept in both modes.
+Upload folders nested within local data are preserved together with their
+parent directories. Data/backup directories contained by an upload folder are
+also preserved in full, and UNC files are never removed. Cleanup skips mounts
+(including bind mounts) and never
+recursively removes `shared/` as root, so retained archive paths may leave
+part of the installation directory in place after a full uninstall.
+
+Legacy `install.sh` installations continue to use
+`scripts/uninstall.sh --keep-data` to preserve `shared/`, or
+`scripts/uninstall.sh` for full removal of the legacy install directory.
+
+For LAN uploads, mount the Windows/Pi/NAS share before starting the service,
+and grant the service user read/write access. Set **Local / network folder**
+to its absolute mount path in System settings. Enable **Two-way sync** to
+import other collectors' readings into local SQLite and the dashboard.
+Arrange mount availability at service startup and keep `db_path` local;
+see [upload destinations](README.md#upload-destinations) for permissions,
+retention and missing-mount behavior.
+
+Alternatively, use a UNC path such as `\\server\share\ruuvihub` and fill in
+**SMB username/password**. RuuviHub then connects directly using encrypted
+SMB3, with no mount or root permissions needed. This works with Windows,
+Pi/Samba and NAS SMB3 servers; the remote folder must exist. Use
+`DOMAIN\username` for a domain account. Test connection checks the entered
+credentials before saving. A blank password field retains the saved value.
+For NFS or OS-managed credentials, keep the username empty and use the
+mounted-folder workflow above.
 
 ## Legacy archive installation
 

@@ -120,8 +120,15 @@ launch configurations:
    dependencies** task creates `.venv` if needed and installs runtime
    dependencies there. Both launches explicitly use that environment,
    even if VS Code previously selected another interpreter. The task
-   requires `python3` on macOS/Linux or `python` on Windows;
-   it is also available through **Terminal → Run Task**.
+   requires `python3` on macOS/Linux or `python` on Windows to start the
+   setup script, and an installed Python 3.11+ for the app. It checks that
+   `.venv` actually runs and has pip. If the environment is broken (for
+   example, after a Homebrew Python upgrade), it preserves it in an ignored
+   `.venv.broken-*` folder and creates a fresh environment using a working
+   Python 3.11+. On Windows it also checks the `py -3` launcher; on macOS it
+   checks the standard Homebrew paths even when they are missing from PATH.
+   Old `.venv.broken-*` folders can be deleted after a successful launch. The task
+   is also available through **Terminal → Run Task**.
 5. Open the Testing view to discover and run pytest tests. The workspace
    settings exclude `tests/test_connection.py`, which requires real BLE
    hardware. Install `tests/requirements.txt` first if pytest reports a
@@ -141,9 +148,51 @@ files are created in the repository root.
 | Task | Function | What it does |
 |---|---|---|
 | Scan | `scan_loop` | Every `scan_interval_seconds`, scans for tags (`scanner.scan`) and stores readings (`Storage.add`). |
-| Upload | `upload_loop` | Every `upload_interval_seconds`, if `cloud_upload_enabled` is on, uploads pending readings (`Uploader.upload`) and prunes old DB rows (`Storage.prune`). |
+| Upload | `upload_loop` | Every `upload_interval_seconds`, if `cloud_upload_enabled` is on, uploads pending readings (`Uploader.upload`), optionally imports external batches (`Uploader.sync`), and prunes old DB rows (`Storage.prune`). |
 | History backfill | `history_backfill_loop` | On by default (startup pass). If `history_backfill_enabled`, pulls each known tag's on-device GATT history log (`history_backfill.run_backfill_for_known_tags`) to fill gaps, on startup and/or on an interval. |
 | Web | `web_server_loop` | Runs the embedded FastAPI app (`web.app.run_web_server`), which starts one or two uvicorn `Server.serve()` coroutines (HTTPS + an optional plain-HTTP redirect, see `src/web/app.py` below). |
+
+`src/external_storage.py` handles immutable JSON batches in an OS-accessible
+network folder or Azure Blob container. Each collector retains its own local
+SQLite database. `Storage` fingerprints readings for import deduplication,
+records imported batch names transactionally, and updates its dashboard cache
+after each successful import. Imported rows start acknowledged to prevent
+upload/download loops. A durable destination marker queues existing local
+history once when enabling sync to a new destination. These additive schema
+changes preserve compatibility with older releases' named-column inserts.
+Sync supports Azure listing pagination and bounded downloads; generic HTTP
+endpoints remain upload-only. See [upload destinations](README.md#upload-destinations)
+for permissions and retention semantics.
+OS-folder imports use non-following file metadata and reject Windows reparse
+files. The opened descriptor must match the inspected regular file before
+any contents are read. Direct SMB paths require both server and share names.
+Saving a network-folder setting validates its absolute-path syntax without
+filesystem access. Availability checks and file access happen only during
+transfer or an authenticated connection test, so offline shares do not
+prevent saving or disabling uploads.
+`src/smb_storage.py` provides direct credential-based UNC access using the
+locked `smbprotocol` dependency on Windows and Pi. Each operation uses its
+own SMB3-encrypted connection cache and supplies credentials to every request;
+connection tests cannot replace a concurrent transfer's session. SMB errors
+are converted to generic messages before reaching logs/UI. Blank usernames
+retain the existing OS-folder backend. Credentials live only in local settings,
+never in uploaded batches or sync destination identities.
+
+Uninstall helpers run after stopping the service/task. `scripts/uninstall_data.py`
+removes the selected local data directory and specifically configured database,
+log and TLS files, including SQLite sidecars. It never recursively deletes a
+directory taken from a settings field or deletes uploaded archives. Pi runs
+this helper as the service user. Windows bundles it with the installer;
+the Inno uninstaller offers preservation or explicit permanent removal.
+Cleanup preserves the configured upload folder even when nested in local
+data, and skips mount points, Linux bind mounts and Windows junctions.
+Known data/backup roots inside the upload folder are also preserved; explicit
+UNC file/tree targets are excluded before filesystem access.
+Ancestors needed to retain those folders remain on disk. The privileged
+Pi step only removes empty data directories after the service-user cleanup;
+it never recursively deletes `shared/`.
+Individually configured database/log/TLS files and SQLite sidecars obey those
+same boundaries, including mounted or junction ancestors outside the data root.
 
 **Crash isolation** is deliberate and layered:
 - Each task's loop body is wrapped in its own `try/except Exception:
@@ -403,14 +452,21 @@ always reads the current cloud endpoint/auth on every call:
   using the optional configured header. `azure_blob` creates a unique JSON
   block blob in `azure_blob_container_url`, preserving the SAS query string.
   Azure uploads require HTTP 201 and do not follow redirects or use HTTP
-  endpoint credentials. Blocking requests run in the executor.
+  endpoint credentials. `network_share` writes a unique JSON file to the
+  existing `network_share_path` using a temporary file and rename.
+  Blocking requests and filesystem operations run in the executor.
   Upload failures return `False`, leaving readings pending for retry.
   HTTP's disabled-upload/no-endpoint logging stub remains available.
 - **`test_upload()`** accepts transient destination/URL overrides and sends
   a synthetic record without changing settings or the pending queue. Azure
   tests create a uniquely named `ruuvihub-test-*.json` blob. Errors shown in
   the UI and upload logs redact request URLs to keep SAS credentials private.
-- `cloud_upload_destination` is validated against `http` and `azure_blob`;
+- **`prepare_sync(storage)` / `sync(storage)`** queue retained history once
+  per destination and download unseen batches when `external_sync_enabled`
+  is true. The upload loop runs them before upload and after acknowledgement,
+  including cycles with no pending local readings. Downloads update local
+  SQLite and its in-memory cache without entering the outbound queue.
+- `cloud_upload_destination` is validated against `http`, `azure_blob`, and `network_share`;
   older settings files default to `http`. The Azure field accepts an HTTPS
   container SAS URL (`sr=c`), saved in the existing private settings file.
 
@@ -907,6 +963,43 @@ Release CI runs `scripts/check_persisted_upgrade.py` against the previous
 published stable tag before signing. It runs both versions' startup paths
 with synthetic data and separate dependencies, then checks that both
 versions can read and write settings and SQLite after the upgrade and revert.
+
+#### Shared terminal management menu
+
+`scripts/manage.py` implements the numbered menu for Windows CMD/PowerShell
+and Pi terminals. Startup discovers installed/previous versions locally and
+checks signed release metadata for updates. Network/signature failures leave
+offline actions available. Uninstall defaults to preservation and requires
+an exact phrase for purge. The menu returns action codes to thin platform
+supervisors rather than holding a Python process across release switches.
+
+Windows installs `ruuvihub-manage.cmd` and persistent `management/` modules.
+`windows_manage.ps1` validates the per-user task, launches the shared menu
+with the selected bundled console interpreter, runs existing update/revert
+logic, then rediscovers the runtime. For uninstall, it waits for Python to
+exit, validates the current user's registered Inno uninstaller, and delegates
+removal with an explicit data choice. An installer registry capability gates
+purging independently of the selected app version.
+The CMD entry point transfers execution to a temporary batch copy before
+starting the supervisor; the installed entry point can then be removed
+without CMD trying to resume a deleted file. Windows stops its task before
+purging data and unregisters it only after cleanup succeeds.
+Missing or invalid task registrations block removal before any data cleanup.
+The registered uninstaller runs the persistent management setup helper with
+an available bundled runtime, preserving current cleanup safeguards even
+when the selected or first retained release predates them.
+
+Pi installs `ruuvihub-manage` beside `tools/`. The shell launcher runs the
+menu unprivileged using system Python and elevates only individual backend
+actions. `pi_management.py` installs a complete set of trusted management
+inputs under the updater lock, replacing individual files atomically so
+running scripts are never overwritten in place. Successful signed updates
+refresh tools from the verified release while preserving the installed key;
+revert leaves the management baseline intact. Bootstrap `--refresh-tools`
+adds the menu to existing managed installations or repairs an interrupted
+refresh. It checks the managed service and matching key without changing
+release selection or persistent data. This explicit transition is needed
+because older installed updaters cannot install newly introduced tools.
 
 #### Windows release payload
 

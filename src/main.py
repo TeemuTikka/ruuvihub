@@ -192,11 +192,15 @@ async def upload_loop(
         settings = await settings_store.get()
         try:
             if settings.cloud_upload_enabled:
+                if settings.external_sync_enabled:
+                    await uploader.prepare_sync(storage)
                 records = await storage.get_pending()
                 if records:
                     success = await uploader.upload(records)
                     if success:
                         await storage.clear_pending(records)
+                if settings.external_sync_enabled:
+                    await uploader.sync(storage)
             else:
                 logger.debug("Cloud upload disabled – skipping upload this cycle")
             await storage.prune(settings.db_retention_days)

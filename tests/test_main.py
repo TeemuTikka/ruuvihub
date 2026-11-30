@@ -1,4 +1,4 @@
-"""Tests for src/main.py loop isolation.
+"""Tests for src/main.py loop isolation and upload/sync coordination.
 
 scan_loop and upload_loop run concurrently via asyncio.gather in main().
 These tests verify that an exception raised inside one loop's body never
@@ -11,13 +11,14 @@ importing main/scanner, so these tests run without the real BLE library
 """
 
 import asyncio
+import json
 import logging
 import logging.handlers
 import os
 import sys
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 
@@ -45,6 +46,7 @@ if "ruuvitag_sensor" not in sys.modules:
 import main  # noqa: E402
 from settings import Settings, SettingsStore  # noqa: E402
 from storage import Storage  # noqa: E402
+from uploader import Uploader  # noqa: E402
 from mock_ruuvi import MAC_1, make_record  # noqa: E402
 
 
@@ -75,6 +77,14 @@ class FakeSettingsStore:
 
     async def get(self) -> Settings:
         return self._settings
+
+
+async def _run_upload_iteration(settings_store, storage, uploader):
+    """Allow the initial delay, then cancel at the end of one complete cycle."""
+    sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    with patch("main.asyncio.sleep", new=sleep):
+        with pytest.raises(asyncio.CancelledError):
+            await main.upload_loop(settings_store, storage, uploader)
 
 
 @pytest.mark.asyncio
@@ -180,6 +190,126 @@ async def test_scan_loop_unaffected_by_upload_loop_crashing():
     assert all(isinstance(result, asyncio.CancelledError) for result in results)
     assert uploader.upload.await_count >= 2
     storage.clear_pending.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sync_enabled", [False, True])
+@pytest.mark.parametrize("upload_success", [False, True])
+async def test_upload_loop_orders_preparation_upload_acknowledgement_and_sync(sync_enabled, upload_success):
+    settings_store = FakeSettingsStore(
+        cloud_upload_enabled=True, external_sync_enabled=sync_enabled,
+        upload_interval_seconds=1, db_retention_days=7,
+    )
+    records = [make_record()]
+    storage = AsyncMock(spec=Storage)
+    storage.get_pending.return_value = records
+    uploader = AsyncMock(spec=Uploader)
+    uploader.upload.return_value = upload_success
+    operations = Mock()
+    operations.attach_mock(storage, "storage")
+    operations.attach_mock(uploader, "uploader")
+
+    await _run_upload_iteration(settings_store, storage, uploader)
+
+    expected = []
+    if sync_enabled:
+        expected.append(call.uploader.prepare_sync(storage))
+    expected.extend([call.storage.get_pending(), call.uploader.upload(records)])
+    if upload_success:
+        expected.append(call.storage.clear_pending(records))
+    if sync_enabled:
+        expected.append(call.uploader.sync(storage))
+    expected.append(call.storage.prune(7))
+    assert operations.mock_calls == expected
+    # Failed uploads stay pending, but must not suppress the download pass.
+    if not upload_success:
+        storage.clear_pending.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sync_enabled", [False, True])
+async def test_upload_loop_imports_remote_history_with_empty_upload_queue(tmp_path, sync_enabled):
+    folder = tmp_path / "archive"
+    folder.mkdir()
+    reading = make_record()
+    batch = folder / "ruuvihub-remote.json"
+    content = json.dumps([reading])
+    batch.write_text(content, encoding="utf-8")
+    settings_store = FakeSettingsStore(
+        cloud_upload_enabled=True, external_sync_enabled=sync_enabled,
+        cloud_upload_destination="network_share", network_share_path=str(folder),
+        upload_interval_seconds=1,
+    )
+    storage = tmp_storage(tmp_path)
+    assert await storage.get_pending() == []
+    uploader = Uploader(settings_store)
+    upload = AsyncMock(return_value=True)
+    sync = AsyncMock(wraps=uploader.sync)
+    with patch.object(uploader, "upload", new=upload), patch.object(uploader, "sync", new=sync):
+        await _run_upload_iteration(settings_store, storage, uploader)
+
+    upload.assert_not_called()
+    if sync_enabled:
+        sync.assert_awaited_once_with(storage)
+        assert await storage.get_all() == [reading]
+    else:
+        sync.assert_not_called()
+        assert await storage.get_all() == []
+    assert await storage.get_pending() == []  # Imported history must not echo back.
+    assert batch.read_text(encoding="utf-8") == content
+    assert sorted(path.name for path in folder.iterdir()) == [batch.name]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sync_enabled", [False, True])
+async def test_disabled_upload_loop_skips_transfers_but_still_prunes_local_history(tmp_path, sync_enabled):
+    settings_store = FakeSettingsStore(
+        cloud_upload_enabled=False, external_sync_enabled=sync_enabled,
+        upload_interval_seconds=1, db_retention_days=7,
+    )
+    storage = tmp_storage(tmp_path)
+    expired = make_record(timestamp="2000-01-01T00:00:00+00:00")
+    current = make_record()
+    await storage.add(MAC_1, expired)
+    await storage.add(MAC_1, current)
+    uploader = AsyncMock(spec=Uploader)
+    with patch.object(storage, "get_pending", new=AsyncMock()) as pending, \
+         patch.object(storage, "clear_pending", new=AsyncMock()) as acknowledge:
+        await _run_upload_iteration(settings_store, storage, uploader)
+        pending.assert_not_called()
+        acknowledge.assert_not_called()
+
+    uploader.prepare_sync.assert_not_called()
+    uploader.upload.assert_not_called()
+    uploader.sync.assert_not_called()
+    assert await storage.get_pending() == [current]
+    assert await storage.get_history(MAC_1) == [current]
+
+
+@pytest.mark.asyncio
+async def test_upload_loop_publishes_requeued_history_in_the_same_iteration(tmp_path):
+    folder = tmp_path / "new-destination"
+    folder.mkdir()
+    settings_store = FakeSettingsStore(
+        cloud_upload_enabled=True, external_sync_enabled=True,
+        cloud_upload_destination="network_share", network_share_path=str(folder),
+        upload_interval_seconds=1,
+    )
+    storage = tmp_storage(tmp_path)
+    reading = make_record()
+    await storage.add(MAC_1, reading)
+    await storage.clear_pending(await storage.get_pending())
+    assert await storage.get_pending() == []
+    uploader = Uploader(settings_store)
+    upload = AsyncMock(return_value=True)
+    with patch.object(uploader, "upload", new=upload), \
+         patch.object(uploader, "sync", new=AsyncMock()) as sync:
+        await _run_upload_iteration(settings_store, storage, uploader)
+
+    upload.assert_awaited_once_with([reading])
+    sync.assert_awaited_once_with(storage)
+    assert await storage.get_pending() == []
+    assert await storage.get_all() == [reading]
 
 
 # ----------------------------------------------------------------------

@@ -17,6 +17,10 @@ function csrfToken() {
         input.disabled = field.hidden;
       });
     });
+    document.querySelectorAll("[data-external-sync]").forEach(field => {
+      field.hidden = destination.value === "http";
+      field.querySelectorAll("input").forEach(input => { input.disabled = field.hidden; });
+    });
     result.textContent = "";
     result.classList.remove("success-msg", "error");
   }
@@ -38,6 +42,10 @@ function csrfToken() {
     const headerName = document.getElementById("cloud_auth_header_name");
     const headerValue = document.getElementById("cloud_auth_header_value");
     const azureContainer = document.getElementById("azure_blob_container_url");
+    const networkFolder = document.getElementById("network_share_path");
+    const shareUsername = document.getElementById("network_share_username");
+    const sharePassword = document.getElementById("network_share_password");
+    const sync = document.getElementById("external_sync_enabled");
 
     setResult("Testing connection...", true);
     button.disabled = true;
@@ -52,6 +60,10 @@ function csrfToken() {
           cloud_auth_header_value: headerValue ? headerValue.value : "",
           cloud_upload_destination: destination ? destination.value : "http",
           azure_blob_container_url: azureContainer ? azureContainer.value : "",
+          network_share_path: networkFolder ? networkFolder.value : "",
+          network_share_username: shareUsername ? shareUsername.value : "",
+          network_share_password: sharePassword ? sharePassword.value : "",
+          external_sync_enabled: sync && !sync.disabled && sync.checked ? "true" : "false",
         }),
         credentials: "same-origin",
       });

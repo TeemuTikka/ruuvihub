@@ -223,6 +223,108 @@ def test_backup_includes_configured_database_and_does_not_replace_live_data(tmp_
         assert snapshot.execute("select id from readings").fetchall() == [(1,)]
 
 
+@pytest.mark.parametrize("remove_data", [False, True])
+def test_managed_uninstall_preserves_or_purges_data_after_service_stops(managed, monkeypatch, remove_data):
+    from uninstall_data import purge_data
+    base, calls = managed
+    tools = base / "tools"
+    tools.mkdir()
+    monkeypatch.setattr(pi_update, "_TOOLS", tools)
+    units = base.parent / "units"
+    (units / "ruuvihub.service.d").mkdir(parents=True)
+    (units / "ruuvihub.service").touch()
+    (units / "ruuvihub.service.d/99-ruuvihub-managed.conf").touch()
+    data = base / "shared/data"
+    data.mkdir()
+    (data / "settings.local.json").write_text("{}")
+    (data / "readings.db").touch()
+    (base / "shared/settings.local.json").symlink_to(data / "settings.local.json")
+    systemctl = pi_update._systemctl
+    monkeypatch.setattr(pi_update, "_systemctl", lambda *args, **kwargs: systemctl(*args, **kwargs).replace(
+        f"SETTINGS_PATH={base}/shared/settings.local.json", f"SETTINGS_PATH={data}/settings.local.json",
+    ))
+
+    def as_user(user, script, command, path, shared):
+        assert calls[-2:] == ["stop", "disable"]
+        assert command == "purge-data" and path == data and shared == base / "shared"
+        purge_data(path, remove_directory=False, additional_directories=tuple(shared / name for name in ("backups", "venvs")))
+
+    monkeypatch.setattr(pi_update, "_as_user", as_user)
+    pi_update.uninstall(base, remove_data=remove_data, system_units=units)
+    assert calls == ["show", "stop", "disable", "daemon-reload"]
+    assert not (base / "current").exists()
+    assert not (base / "releases").exists()
+    assert not (units / "ruuvihub.service").exists()
+    assert not (units / "ruuvihub.service.d/99-ruuvihub-managed.conf").exists()
+    assert (data / "readings.db").exists() is not remove_data
+
+
+@pytest.mark.parametrize("location", ["data/archives", "venvs/archives", "archives"])
+def test_managed_purge_keeps_nested_archive_after_both_cleanup_steps(managed, monkeypatch, location):
+    from uninstall_data import purge_data
+    base, _ = managed
+    tools = base / "tools"
+    tools.mkdir()
+    monkeypatch.setattr(pi_update, "_TOOLS", tools)
+    units = base.parent / "units"
+    units.mkdir()
+    (units / "ruuvihub.service").touch()
+    shared = base / "shared"
+    data = shared / "data"
+    data.mkdir()
+    archive = shared / location
+    archive.mkdir(parents=True)
+    batch = archive / "ruuvihub-a.json"
+    batch.write_text("[{}]")
+    (data / "settings.local.json").write_text(json.dumps({"network_share_path": str(archive)}))
+    (data / "readings.db").touch()
+    (shared / "settings.local.json").symlink_to(data / "settings.local.json")
+    systemctl = pi_update._systemctl
+    monkeypatch.setattr(pi_update, "_systemctl", lambda *args, **kwargs: systemctl(*args, **kwargs).replace(
+        f"SETTINGS_PATH={shared}/settings.local.json", f"SETTINGS_PATH={data}/settings.local.json",
+    ))
+
+    def as_user(user, script, command, root, managed_shared):
+        purge_data(root, remove_directory=False,
+                   additional_directories=tuple(managed_shared / name for name in ("backups", "venvs")))
+
+    monkeypatch.setattr(pi_update, "_as_user", as_user)
+    pi_update.uninstall(base, remove_data=True, system_units=units)
+    assert batch.read_text() == "[{}]"
+    assert not (data / "readings.db").exists()
+    assert not (base / "releases").exists()
+    assert not tools.exists()
+    assert not (units / "ruuvihub.service").exists()
+
+
+def test_managed_uninstall_rejects_other_service_before_stopping(managed, monkeypatch):
+    base, calls = managed
+    monkeypatch.setattr(pi_update, "_service_user", lambda path: (_ for _ in ()).throw(ValueError("wrong service")))
+    with pytest.raises(ValueError, match="wrong service"):
+        pi_update.uninstall(base, system_units=base.parent)
+    assert calls == []
+    assert (base / "current").exists()
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or shutil.which("runuser") is None, reason="requires root and runuser in disposable Linux")
+def test_purge_helper_runs_isolated_as_unprivileged_service_user():
+    account = pwd.getpwnam("nobody")
+    with TemporaryDirectory() as directory:
+        workspace = Path(directory)
+        workspace.chmod(0o755)
+        source = Path(pi_update_data.__file__).parent
+        for name in ("pi_update_data.py", "uninstall_data.py"):
+            shutil.copyfile(source / name, workspace / name)
+        data = workspace / "data"
+        data.mkdir()
+        os.chown(data, account.pw_uid, account.pw_gid)
+        (data / "settings.local.json").write_text("{}")
+        (data / "readings.db").touch()
+        subprocess.run(["runuser", "-u", "nobody", "--", sys.executable, "-I",
+                        str(workspace / "pi_update_data.py"), "purge-data", str(data)], check=True)
+        assert data.exists() and not list(data.iterdir())
+
+
 @pytest.mark.skipif(
     os.geteuid() != 0 or shutil.which("runuser") is None or not Path("/usr/bin/python3").is_file(),
     reason="requires root, runuser and system Python in a disposable Linux environment",

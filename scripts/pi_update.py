@@ -2,6 +2,7 @@
 """Manage releases on a bootstrapped RuuviHub Pi installation."""
 
 import argparse
+import errno
 from contextlib import contextmanager
 import fcntl
 import os
@@ -18,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from pi_activation import _is_version, _sync_directory, PiActivation
 from pi_release import latest_pi_artifact, stage_pi_release
+from pi_management import refresh_from_release
 from pi_update_data import MANAGED_ENVIRONMENT
 
 _UNIT = "ruuvihub.service"
@@ -194,18 +196,85 @@ def manage(base: Path, command: str) -> None:
                 raise
         print(f"Selected {activation.versions()[0]}.")
         _prune(base, user, activation)
+        if command == "update":
+            try:
+                refresh_from_release(base, prepared, (_TOOLS / "release-public.hex").read_bytes())
+            except (OSError, KeyError, ValueError) as error:
+                print(f"Warning: release selected, but management refresh failed: {error}. Retry bootstrap --refresh-tools.", file=sys.stderr)
+
+
+def uninstall(base: Path, *, remove_data: bool = False, system_units: Path = Path("/etc/systemd/system")) -> None:
+    """Remove only a verified managed installation and its service registration."""
+    if base != base.resolve(strict=True) or len(base.parents) < 2:
+        raise ValueError("use the canonical managed installation path")
+    _require_trusted_path(base / "releases")
+    _require_trusted_path(base / "shared")
+    _require_trusted_path(_TOOLS)
+    _require_trusted_path(system_units)
+    user = _service_user(base)
+    settings = base / "shared/settings.local.json"
+    target = settings.readlink() if settings.is_symlink() else settings
+    data = target.parent
+    if remove_data and (not target.is_absolute() or data.resolve() != data or target.is_symlink()):
+        raise ValueError("refusing to purge data through an unexpected settings link")
+    with _update_lock(base):
+        _systemctl("stop", _UNIT)
+        _systemctl("disable", _UNIT)
+        if remove_data:
+            # For a handed-off install this resolves to the original shared
+            # directory. Run all data deletion with the service user's rights.
+            _as_user(user, _TOOLS / "pi_update_data.py", "purge-data", data, base / "shared")
+        (system_units / _UNIT).unlink(missing_ok=True)
+        override = system_units / f"{_UNIT}.d/99-ruuvihub-managed.conf"
+        override.unlink(missing_ok=True)
+        _systemctl("daemon-reload")
+        (base / "current").unlink(missing_ok=True)
+        shutil.rmtree(base / "releases")
+        if remove_data:
+            # Never traverse service-owned data as root. The user helper has
+            # cleaned local data while retaining upload folders and mounts.
+            for name in ("config.json", "settings.local.json", "legacy-venv"):
+                path = base / "shared" / name
+                if path.is_file() or path.is_symlink():
+                    path.unlink()
+            for path in (*(base / "shared" / name for name in ("data", "backups", "venvs")), base / "shared"):
+                try:
+                    path.rmdir()
+                except FileNotFoundError:
+                    pass
+                except OSError as error:
+                    if error.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.EBUSY):
+                        raise
+        # The currently executing Python code can be unlinked on Linux.
+        shutil.rmtree(base / "tools", ignore_errors=False)
+    (base / ".ruuvihub-update.lock").unlink(missing_ok=True)
+    (base / ".ruuvihub-switch.json").unlink(missing_ok=True)
+    (base / "ruuvihub-manage").unlink(missing_ok=True)
+    if remove_data:
+        # Do not recursively delete an unexpected file outside known app paths.
+        if not any(base.iterdir()):
+            base.rmdir()
+    print("RuuviHub uninstalled; local data removed, upload folders and mounts preserved." if remove_data else f"RuuviHub uninstalled; data kept in {base / 'shared'}.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-dir", default=Path("/opt/ruuvihub"), type=Path)
-    parser.add_argument("command", choices=["status", "update", "revert"])
+    parser.add_argument("command", choices=["status", "update", "revert", "uninstall"])
+    removal = parser.add_mutually_exclusive_group()
+    removal.add_argument("--keep-data", action="store_true", help="preserve data when uninstalling (default)")
+    removal.add_argument("--purge-data", action="store_true", help="uninstall and delete settings, readings, logs, certificates and backups")
     args = parser.parse_args()
     try:
         if os.geteuid() != 0:
             parser.error("run a managed command with sudo")
         os.umask(0o022)
-        manage(args.base_dir.absolute(), args.command)
+        if (args.keep_data or args.purge_data) and args.command != "uninstall":
+            parser.error("data removal options apply only to uninstall")
+        if args.command == "uninstall":
+            uninstall(args.base_dir.absolute(), remove_data=args.purge_data)
+        else:
+            manage(args.base_dir.absolute(), args.command)
     except (OSError, KeyError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         if isinstance(error, subprocess.CalledProcessError) and error.output:
             print(error.output, file=sys.stderr, end="")

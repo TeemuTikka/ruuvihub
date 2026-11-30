@@ -8,6 +8,7 @@ next to main.py).
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -15,7 +16,7 @@ import shutil
 import sqlite3
 from collections import deque
 from contextlib import closing, nullcontext
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -39,6 +40,15 @@ CREATE INDEX IF NOT EXISTS idx_readings_mac_time ON readings(mac, timestamp, id)
 CREATE TABLE IF NOT EXISTS backfill_cursors (
     mac       TEXT PRIMARY KEY,
     timestamp TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS imported_batches (
+    destination TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (destination, name)
+);
+CREATE TABLE IF NOT EXISTS sync_destination (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    destination TEXT NOT NULL
 );
 """
 
@@ -202,6 +212,82 @@ class Storage:
         return await asyncio.get_running_loop().run_in_executor(
             None, self._get_pending_sync
         )
+
+    async def has_imported_batch(self, destination: str, name: str) -> bool:
+        return await asyncio.to_thread(self._has_imported_batch, destination, name)
+
+    async def prepare_sync_destination(self, destination: str) -> None:
+        """Publish retained local history once when syncing to a new destination."""
+        await asyncio.to_thread(self._prepare_sync_destination, destination)
+
+    def _prepare_sync_destination(self, destination):
+        with closing(sqlite3.connect(self._db_path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("SELECT destination FROM sync_destination WHERE id = 1").fetchone()
+            if current is None or current[0] != destination:
+                conn.execute("UPDATE readings SET uploaded = 0")
+                conn.execute("INSERT OR REPLACE INTO sync_destination VALUES (1, ?)", (destination,))
+
+    def _has_imported_batch(self, destination: str, name: str) -> bool:
+        with closing(sqlite3.connect(self._db_path)) as conn:
+            return conn.execute("SELECT 1 FROM imported_batches WHERE destination = ? AND name = ?",
+                                (destination, name)).fetchone() is not None
+
+    @staticmethod
+    def _fingerprint(record: dict) -> str:
+        return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(",", ":"),
+                                        default=str).encode("utf-8")).hexdigest()
+
+    async def import_batch(self, destination: str, name: str, records: list[dict], retention_days: int = 0) -> int:
+        """Atomically import missing readings and checkpoint an immutable batch.
+
+        Imported rows are already delivered, so they never enter the upload queue.
+        Cache updates follow the database commit, as with local ingestion.
+        """
+        inserted = await asyncio.to_thread(self._import_batch, destination, name, records, retention_days)
+        by_mac = {}
+        for record in inserted:
+            by_mac.setdefault(record["mac"], []).append(record)
+        for mac, readings in by_mac.items():
+            await self._cache_readings(mac, readings)
+        return len(inserted)
+
+    def _import_batch(self, destination, name, records, retention_days):
+        # Validate the entire batch before making any changes or acknowledging it.
+        prepared = []
+        cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days) if retention_days > 0 else None
+        for record in records:
+            if not isinstance(record, dict) or not isinstance(record.get("mac"), str) or not record["mac"].strip() or record.get("test"):
+                raise ValueError("External batch contains an invalid sensor reading.")
+            try:
+                timestamp = datetime.fromisoformat(record["timestamp"])
+                if timestamp.tzinfo is None:
+                    raise ValueError("missing timezone")
+                json.dumps(record, allow_nan=False)
+                fingerprint = self._fingerprint(record)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise ValueError("External batch contains an invalid timestamp or measurement.") from None
+            if cutoff is None or timestamp >= cutoff:
+                prepared.append((record, fingerprint))
+        inserted = []
+        with closing(sqlite3.connect(self._db_path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM imported_batches WHERE destination = ? AND name = ?", (destination, name)).fetchone():
+                return []
+            for record, fingerprint in prepared:
+                if conn.execute("SELECT 1 FROM readings WHERE fingerprint = ? LIMIT 1", (fingerprint,)).fetchone():
+                    continue
+                # Older databases have un-fingerprinted rows. Compare candidates
+                # without changing their original upload acknowledgement state.
+                legacy = conn.execute("SELECT data FROM readings WHERE mac = ? AND timestamp = ? AND fingerprint IS NULL",
+                                      (record["mac"], record["timestamp"])).fetchall()
+                if any(self._fingerprint(json.loads(row[0])) == fingerprint for row in legacy):
+                    continue
+                conn.execute("INSERT INTO readings (mac, timestamp, data, uploaded, fingerprint) VALUES (?, ?, ?, 1, ?)",
+                             (record["mac"], record["timestamp"], json.dumps(record), fingerprint))
+                inserted.append(record)
+            conn.execute("INSERT INTO imported_batches VALUES (?, ?)", (destination, name))
+        return inserted
 
     async def clear_pending(self, batch: UploadBatch) -> None:
         """Durably acknowledge only the successfully uploaded snapshot."""
@@ -448,6 +534,9 @@ class Storage:
                 # than silently lose readings that may never have been sent.
                 conn.execute("ALTER TABLE readings ADD COLUMN uploaded INTEGER NOT NULL DEFAULT 0")
                 logger.warning("Migrated upload queue: existing readings will be retried")
+            if "fingerprint" not in columns:
+                conn.execute("ALTER TABLE readings ADD COLUMN fingerprint TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_readings_fingerprint ON readings(fingerprint)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_readings_pending ON readings(id) WHERE uploaded = 0")
         logger.info("SQLite database ready: %s", self._db_path)
 
@@ -477,8 +566,8 @@ class Storage:
         try:
             with closing(sqlite3.connect(self._db_path)) as conn, conn:
                 conn.execute(
-                    "INSERT INTO readings (mac, timestamp, data) VALUES (?, ?, ?)",
-                    (record["mac"], record["timestamp"], json.dumps(record, default=str)),
+                    "INSERT INTO readings (mac, timestamp, data, fingerprint) VALUES (?, ?, ?, ?)",
+                    (record["mac"], record["timestamp"], json.dumps(record, default=str), self._fingerprint(record)),
                 )
         except Exception:
             logger.exception("Failed to persist record for %s", record.get("mac"))
@@ -490,15 +579,15 @@ class Storage:
             for record in records:
                 timestamp = record["timestamp"]
                 result = conn.execute("""
-                    INSERT INTO readings (mac, timestamp, data)
-                    SELECT ?, ?, ?
+                    INSERT INTO readings (mac, timestamp, data, fingerprint)
+                    SELECT ?, ?, ?, ?
                     WHERE NOT EXISTS (
                         SELECT 1 FROM readings WHERE mac = ? AND timestamp = ?
                         AND json_extract(data, '$.temperature') IS ?
                         AND json_extract(data, '$.humidity') IS ?
                         AND json_extract(data, '$.pressure') IS ?
                     )
-                """, (mac, timestamp, json.dumps(record, default=str), mac, timestamp,
+                """, (mac, timestamp, json.dumps(record, default=str), self._fingerprint(record), mac, timestamp,
                       record.get("temperature"), record.get("humidity"), record.get("pressure")))
                 if result.rowcount:
                     inserted.append(record)
