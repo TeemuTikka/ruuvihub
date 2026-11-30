@@ -99,6 +99,8 @@ directories. UNC files are never removed, and a data/backup directory inside
 the configured upload folder is preserved in full. If installer helpers are
 missing or damaged, uninstall stops
 without deleting application files; repair/reinstall the app before retrying.
+It also stops if the managed task is missing or cannot be verified/stopped;
+an absent task does not prove that a manually started instance has exited.
 Silent uninstall preserves data unless explicitly passed `/PURGEDATA=1`.
 The new choice appears after installing a release containing this feature;
 older uninstallers continue to preserve data.

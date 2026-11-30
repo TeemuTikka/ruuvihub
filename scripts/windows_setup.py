@@ -8,7 +8,11 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 from tempfile import mkdtemp, TemporaryDirectory
+
+# Also run from persistent management/ using an older retained runtime.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -85,13 +89,12 @@ def uninstall(base: Path, data: Path, *, remove_data: bool = False) -> None:
         raise ValueError("application files and user data must be separate canonical paths")
     with install_lock(base):
         task = UserTask(base, data)
-        selected = task.selected() is not None
-        if selected:
-            task.stop()
+        if task.selected() is None:
+            raise ValueError("no managed task is registered; repair or reinstall before uninstalling")
+        task.stop()
         if remove_data:
             purge_data(data)
-        if selected:
-            task.remove()
+        task.remove()
         # Inno Setup removes the app directories after this process exits.
 
 

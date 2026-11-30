@@ -63,7 +63,7 @@ begin
   Result := ExpandConstant('{localappdata}\RuuviHub');
 end;
 
-function RunHelper(const ReleaseDir, Params: String; var ExitCode: Integer): Boolean;
+function RunPythonHelper(const ReleaseDir, Helper, Params: String; var ExitCode: Integer): Boolean;
 var
   Python: String;
 begin
@@ -72,10 +72,15 @@ begin
   if not FileExists(Python) then
     Python := ReleaseDir + '\runtime\python.exe';
   Result := Exec(Python,
-    '-I -B "' + ReleaseDir + '\setup.py" ' + Params,
+    '-I -B "' + Helper + '" ' + Params,
     ReleaseDir, SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
   if not Result then
     Log('RuuviHub setup helper failed with code ' + IntToStr(ExitCode));
+end;
+
+function RunHelper(const ReleaseDir, Params: String; var ExitCode: Integer): Boolean;
+begin
+  Result := RunPythonHelper(ReleaseDir, ReleaseDir + '\setup.py', Params, ExitCode);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -148,26 +153,28 @@ end;
 function StopForUninstall: Boolean;
 var
   Files: TFindRec;
-  Path, Candidate, Params: String;
+  Path, Candidate, Helper, Params: String;
   ExitCode: Integer;
 begin
   Result := False;
+  Helper := AppDirectory + '\management\windows_setup.py';
+  if not FileExists(Helper) then
+    Exit;
+  if PurgeUserData and not FileExists(AppDirectory + '\management\uninstall_data.py') then
+    Exit;
   Path := AppDirectory + '\releases\';
   if FindFirst(Path + 'v*', Files) then
   begin
     try
       repeat
         Candidate := Path + Files.Name;
-        if FileExists(Candidate + '\setup.py') and FileExists(Candidate + '\runtime\python.exe') then
+        if FileExists(Candidate + '\runtime\python.exe') then
         begin
-          if (not PurgeUserData) or FileExists(Candidate + '\src\uninstall_data.py') then
-          begin
-            Params := 'uninstall --base-dir "' + AppDirectory + '" --data-dir "' + DataDirectory + '"';
-            if PurgeUserData then
-              Params := Params + ' --purge-data';
-            Result := RunHelper(Candidate, Params, ExitCode);
-            Break;
-          end;
+          Params := 'uninstall --base-dir "' + AppDirectory + '" --data-dir "' + DataDirectory + '"';
+          if PurgeUserData then
+            Params := Params + ' --purge-data';
+          Result := RunPythonHelper(Candidate, Helper, Params, ExitCode);
+          Break;
         end;
       until not FindNext(Files);
     finally

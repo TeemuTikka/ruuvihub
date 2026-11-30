@@ -24,12 +24,14 @@ def test_windows_installer_bundles_management_outside_selected_releases(tmp_path
         staged = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("/DPayloadDirectory=")))
         management = staged / "management"
         assert (management / "release-public.hex").read_text().strip() == "01" * 32
-        assert {"manage.py", "windows_manage.ps1", "windows_update.py", "windows_task.py"} <= {
+        assert {"manage.py", "windows_manage.ps1", "windows_update.py", "windows_task.py", "windows_setup.py"} <= {
             path.name for path in management.iterdir()
         }
         # Isolated startup must find its management modules without app imports.
         output = subprocess.check_output([sys.executable, "-I", str(management / "manage.py"), "--help"], text=True)
         assert "--platform" in output
+        setup_help = subprocess.check_output([sys.executable, "-I", str(management / "windows_setup.py"), "--help"], text=True)
+        assert "uninstall" in setup_help
         inspected.append(True)
         (tmp_path / "output/ruuvihub-v2.1.1-windows-x64.exe").touch()
     # Keep check_output's subprocess.run intact: patch only the builder's module view.
@@ -37,6 +39,28 @@ def test_windows_installer_bundles_management_outside_selected_releases(tmp_path
     monkeypatch.setattr(build_windows_installer, "subprocess", SimpleNamespace(run=compiler))
     result = build_windows_installer.build_installer("v2.1.1", payload, Path("iscc"), tmp_path / "output", "01" * 32)
     assert inspected and result.is_file()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Inno Setup")
+def test_windows_installer_compiles_management_uninstall_helper(tmp_path):
+    from build_windows_installer import build_installer
+
+    compiler = shutil.which("ISCC")
+    if compiler is None:
+        installed = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Inno Setup 6/ISCC.exe"
+        if installed.is_file():
+            compiler = str(installed)
+    if compiler is None:
+        pytest.skip("Inno Setup is not installed")
+    # Compile only; never execute the synthetic installer or register a task.
+    payload = tmp_path / "payload"
+    (payload / "src").mkdir(parents=True)
+    (payload / "runtime").mkdir()
+    (payload / "runtime/python.exe").write_bytes(b"synthetic runtime fixture")
+    (payload / "src/main.py").write_text("pass\n")
+    (payload / "VERSION").write_text("v2.1.1")
+    installer = build_installer("v2.1.1", payload, Path(compiler), tmp_path / "output", "01" * 32)
+    assert installer.read_bytes().startswith(b"MZ")
 
 
 @pytest.mark.parametrize("case", ["valid", "wrong-install", "command-arguments", "missing-capability", "keep-old"])

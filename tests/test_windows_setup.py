@@ -157,3 +157,23 @@ def test_failed_purge_preserves_registered_task_and_application(setup, monkeypat
         windows_setup.uninstall(base, data, remove_data=True)
     assert installed.read_text() == "installed code"
     assert (data / "settings.local.json").exists()
+
+
+@pytest.mark.parametrize("remove_data", [False, True])
+def test_missing_task_blocks_uninstall_before_any_cleanup(setup, monkeypatch, remove_data):
+    base, data, _, _, _ = setup
+    class Task:
+        def selected(self):
+            return None
+
+        def stop(self):
+            pytest.fail("missing task must not be treated as stoppable")
+
+        def remove(self):
+            pytest.fail("missing task must not be treated as removed")
+
+    monkeypatch.setattr(windows_setup, "UserTask", lambda *args: Task())
+    monkeypatch.setattr(windows_setup, "purge_data", lambda *args: pytest.fail("missing task must block purge"))
+    with pytest.raises(ValueError, match="repair or reinstall"):
+        windows_setup.uninstall(base, data, remove_data=remove_data)
+    assert (data / "settings.local.json").exists()

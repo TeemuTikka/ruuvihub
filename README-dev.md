@@ -984,6 +984,10 @@ The CMD entry point transfers execution to a temporary batch copy before
 starting the supervisor; the installed entry point can then be removed
 without CMD trying to resume a deleted file. Windows stops its task before
 purging data and unregisters it only after cleanup succeeds.
+Missing or invalid task registrations block removal before any data cleanup.
+The registered uninstaller runs the persistent management setup helper with
+an available bundled runtime, preserving current cleanup safeguards even
+when the selected or first retained release predates them.
 
 Pi installs `ruuvihub-manage` beside `tools/`. The shell launcher runs the
 menu unprivileged using system Python and elevates only individual backend

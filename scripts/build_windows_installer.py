@@ -34,7 +34,7 @@ def build_installer(version: str, payload: Path, compiler: Path, output: Path, p
         (staged / "release-public.hex").write_text(key.hex() + "\n", encoding="ascii")
         management = staged / "management"
         management.mkdir()
-        for module in (*_MODULES, "windows_update.py", "manage.py", "windows_manage.ps1"):
+        for module in (*_MODULES, "windows_update.py", "windows_setup.py", "manage.py", "windows_manage.ps1"):
             shutil.copyfile(source / module, management / module)
         (management / "release-public.hex").write_text(key.hex() + "\n", encoding="ascii")
         subprocess.run(
