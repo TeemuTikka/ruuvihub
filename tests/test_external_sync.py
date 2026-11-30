@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import sys
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -213,6 +214,75 @@ def test_share_path_validation_does_not_access_filesystem(tmp_path):
                 external_storage.validate_share_path(invalid)
     with pytest.raises(ValueError, match="existing"):
         external_storage.share_directory(missing)
+
+
+def test_os_folder_batches_reject_reparse_files_before_opening(tmp_path, monkeypatch):
+    import stat
+    from types import SimpleNamespace
+
+    settings = store_at(tmp_path / "collector", tmp_path).get_sync()
+    name = "ruuvihub-reparse.json"
+    (tmp_path / name).write_text("[]")
+    lstat = Path.lstat
+    def attributes(path, *args, **kwargs):
+        if path.name == name:
+            return SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        return lstat(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "lstat", attributes)
+    names, _ = external_storage.list_batches(settings)
+    assert name not in names
+    with pytest.raises(ValueError, match="regular files"):
+        external_storage.read_batch(settings, name)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows OS-folder UNC syntax")
+def test_os_folder_unc_requires_server_and_share_without_filesystem_access():
+    with patch.object(Path, "stat", side_effect=AssertionError("validation must not access the share")):
+        for invalid in (r"\\server", "\\\\server\\", r"\\server\\folder", r"\\server\.."):
+            with pytest.raises(ValueError):
+                external_storage.validate_share_path(invalid)
+        assert external_storage.validate_share_path(r"\\server\share\folder") == Path(r"\\server\share\folder")
+
+
+@pytest.mark.parametrize("kind", ["directory", "symlink"])
+def test_os_folder_batches_reject_nonregular_entries(tmp_path, kind):
+    settings = store_at(tmp_path / "collector", tmp_path).get_sync()
+    batch = tmp_path / "ruuvihub-nonregular.json"
+    if kind == "directory":
+        batch.mkdir()
+    else:
+        target = tmp_path / "outside.json"
+        target.write_text("[]")
+        try:
+            batch.symlink_to(target)
+        except OSError:
+            pytest.skip("file symlinks are unavailable for this account")
+    assert batch.name not in external_storage.list_batches(settings)[0]
+    with pytest.raises(ValueError, match="regular files"):
+        external_storage.read_batch(settings, batch.name)
+
+
+def test_os_folder_batch_swap_is_rejected_before_read_and_closes_file(tmp_path, monkeypatch):
+    import os
+
+    settings = store_at(tmp_path / "collector", tmp_path).get_sync()
+    batch = tmp_path / "ruuvihub-swap.json"
+    batch.write_text("[]")
+    outside = tmp_path / "outside.json"
+    outside.write_text('[{"synthetic": true}]')
+    real_open = os.open
+    descriptors = []
+    def replaced_file(path, flags):
+        assert path == batch
+        descriptor = real_open(outside, flags)
+        descriptors.append(descriptor)
+        return descriptor
+    monkeypatch.setattr(external_storage.os, "open", replaced_file)
+    with pytest.raises(ValueError, match="changed while opening"):
+        external_storage.read_batch(settings, batch.name)
+    assert descriptors
+    with pytest.raises(OSError):
+        os.fstat(descriptors[0])
 
 
 @pytest.mark.asyncio

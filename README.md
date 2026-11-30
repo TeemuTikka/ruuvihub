@@ -193,6 +193,7 @@ Choose **Upload destination** under **Settings → System settings → Cloud Upl
   Direct authenticated connections require SMB3 encryption and an existing
   folder. The supplied account needs write access and read/list access for
   sync. Shares may be hosted by Windows, Pi/Samba, or a NAS.
+  UNC paths must name both a server and a share; a server name alone is invalid.
   Without an SMB username, access uses the app account's existing OS permissions:
   on Pi mount the SMB/NFS share first and use its absolute path, for example
   `/mnt/ruuvihub`. NFS credentials remain managed by the OS. Avoid mapped
@@ -234,6 +235,8 @@ not uploaded back to the same destination. Batch imports and checkpoints
 commit together, so incomplete imports retry after restart. Test files
 and unfinished uploads are ignored. Batches are immutable: do not edit
 previously imported files in place.
+Folder imports reject symlinks, Windows reparse files and non-regular files,
+and verify the opened file's identity before reading it.
 
 Local retention applies to downloaded data too. Previously processed batches
 are not continually reimported after local pruning, and deleting remote

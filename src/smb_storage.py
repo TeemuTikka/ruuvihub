@@ -16,8 +16,10 @@ _ACCESS_ERROR = "SMB access failed. Check the folder, username/password, permiss
 
 def validate_smb_path(value: str) -> PureWindowsPath:
     path = PureWindowsPath(value)
+    unc_root = path.drive[2:].split("\\")
     if (not value.strip() or "\x00" in value or not path.is_absolute()
             or not path.drive.startswith("\\\\") or path.drive.startswith(("\\\\?\\", "\\\\.\\"))
+            or len(unc_root) != 2 or any(part in ("", ".", "..") for part in unc_root)
             or ".." in path.parts):
         raise ValueError("Credentials require a UNC folder path such as \\\\server\\share\\ruuvihub.")
     return path

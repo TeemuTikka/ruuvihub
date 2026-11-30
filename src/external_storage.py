@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 from xml.etree import ElementTree
@@ -26,6 +27,11 @@ def validate_share_path(value: str) -> Path:
     path = Path(value)
     if not value.strip() or not path.is_absolute() or "\x00" in value:
         raise ValueError("Use an absolute network folder path accessible to the app account.")
+    if path.drive.startswith("\\\\"):
+        try:
+            validate_smb_path(value)
+        except ValueError:
+            raise ValueError("Use a UNC folder path containing both server and share names.") from None
     return path
 
 
@@ -99,13 +105,28 @@ def read_blob_bytes(container: str, name: str) -> bytes:
     return _get_bytes(_blob_url(container, name))
 
 
+def _regular_batch_file(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and not (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
 def list_batches(settings, marker: str = "") -> tuple[list[str], str]:
     if settings.cloud_upload_destination == "network_share":
         if settings.network_share_username:
             names = list_smb_batches(settings.network_share_path, settings.network_share_username, settings.network_share_password)
             return sorted(name for name in names if is_reading_batch(name)), ""
         directory = share_directory(settings.network_share_path)
-        return sorted(p.name for p in directory.iterdir() if is_reading_batch(p.name) and p.is_file() and not p.is_symlink()), ""
+        names = []
+        for path in directory.iterdir():
+            if not is_reading_batch(path.name):
+                continue
+            try:
+                if _regular_batch_file(path.lstat()):
+                    names.append(path.name)
+            except FileNotFoundError:
+                continue  # A concurrent collector may have removed an entry.
+        return sorted(names), ""
     document = _get_bytes(_blob_url(settings.azure_blob_container_url,
         restype="container", comp="list", prefix="ruuvihub-", maxresults=1000, marker=marker))
     if b"<!DOCTYPE" in document.upper() or b"<!ENTITY" in document.upper():
@@ -127,9 +148,14 @@ def read_batch(settings, name: str) -> list[dict]:
                                      settings.network_share_password, MAX_BATCH_BYTES)
         else:
             path = share_directory(settings.network_share_path) / name
-            if path.is_symlink():
+            expected = path.lstat()
+            if not _regular_batch_file(expected):
                 raise ValueError("External batches must be regular files.")
-            with path.open("rb") as source:
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            with os.fdopen(os.open(path, flags), "rb") as source:
+                opened = os.fstat(source.fileno())
+                if not _regular_batch_file(opened) or not os.path.samestat(expected, opened):
+                    raise ValueError("External batch changed while opening it.")
                 content = source.read(MAX_BATCH_BYTES + 1)
     else:
         content = read_blob_bytes(settings.azure_blob_container_url, name)

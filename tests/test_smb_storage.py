@@ -100,7 +100,10 @@ def test_smb_download_rejects_path_escape_before_connecting(smb, name):
     smb.register_session.assert_not_called()
 
 
-@pytest.mark.parametrize("path", ["/mnt/share", r"C:\share", r"\\server\share\..\other", r"\\?\UNC\server\share"])
+@pytest.mark.parametrize("path", [
+    "/mnt/share", r"C:\share", r"\\server\share\..\other", r"\\?\UNC\server\share",
+    r"\\server", "\\\\server\\", r"\\server\\folder", r"\\server\..",
+])
 def test_smb_credentials_require_a_regular_unc_path(path):
     with pytest.raises(ValueError, match="UNC"):
         smb_storage.validate_smb_path(path)

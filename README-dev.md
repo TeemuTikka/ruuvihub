@@ -163,6 +163,9 @@ changes preserve compatibility with older releases' named-column inserts.
 Sync supports Azure listing pagination and bounded downloads; generic HTTP
 endpoints remain upload-only. See [upload destinations](README.md#upload-destinations)
 for permissions and retention semantics.
+OS-folder imports use non-following file metadata and reject Windows reparse
+files. The opened descriptor must match the inspected regular file before
+any contents are read. Direct SMB paths require both server and share names.
 Saving a network-folder setting validates its absolute-path syntax without
 filesystem access. Availability checks and file access happen only during
 transfer or an authenticated connection test, so offline shares do not
